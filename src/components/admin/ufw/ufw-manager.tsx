@@ -77,12 +77,10 @@ export function UfwManager() {
     if (confirmMsg && !confirm(confirmMsg)) return;
     setActing(action);
     try {
-      const auth = JSON.parse(localStorage.getItem("ub-admin:auth") || "{}");
       const res = await fetch("/api/ufw", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": "Basic " + btoa(`${auth.username}:${auth.password}`),
         },
         body: JSON.stringify({ action, ...body }),
       });

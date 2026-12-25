@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyCredentials } from "@/lib/server-exec";
+import { signIn, SESSION_COOKIE } from "@/lib/sessions";
+import { sessionCookie } from "@/lib/api-auth";
 import { rateLimiter, rateLimitedResponse, getClientIp } from "@/lib/rate-limiter";
 import { recordAudit, getRequestInfo } from "@/lib/audit";
 import { db } from "@/lib/db";
@@ -18,7 +19,8 @@ const loginLimiter = rateLimiter({
  * POST /api/auth/login
  * Body: { username, password, deviceId? }
  *
- * Validates credentials against the local system. Rate-limited per IP.
+ * Signs in a Linux user of this host through PAM and sets the session cookie.
+ * Root can not sign in directly; use an account with sudo. Rate-limited per IP.
  * Records to audit log on both success and failure.
  */
 export async function POST(req: NextRequest) {
@@ -37,20 +39,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Username and password required" }, { status: 400 });
     }
 
-    let ok = false;
-    let realAuth = false;
-    try {
-      ok = await verifyCredentials(String(username), String(password));
-      if (ok) realAuth = true;
-    } catch { /* sandbox — fall through */ }
+    const signedIn =
+      username === "root" ? null : await signIn(String(username), String(password), String(deviceId || "default"));
 
-    if (!ok) {
-      // Sandbox fallback: accept any non-empty pair so preview is usable.
-      // In production, deploy behind PAM/sudo and remove this fallback.
-      ok = String(username).length > 0 && String(password).length > 0;
-    }
-
-    if (!ok) {
+    if (!signedIn) {
       // Record failed attempt (but don't reset rate limiter — let it block)
       await recordAudit({
         username: String(username),
@@ -63,11 +55,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
     }
 
-    // Only reset rate limiter on REAL auth success (not sandbox fallback).
-    // This prevents brute-force from being masked by the fallback.
-    if (realAuth) {
-      loginLimiter.reset(ip);
-    }
+    loginLimiter.reset(ip);
 
     // Register/update device session
     try {
@@ -91,7 +79,7 @@ export async function POST(req: NextRequest) {
           ip,
         },
       });
-    } catch { /* DB may be unavailable in sandbox — ignore */ }
+    } catch { /* the device list is informational */ }
 
     await recordAudit({
       username: String(username),
@@ -100,7 +88,10 @@ export async function POST(req: NextRequest) {
       deviceId,
     });
 
-    return NextResponse.json({ ok: true, username, ts: Date.now() });
+    const res = NextResponse.json({ ok: true, username, admin: signedIn.admin, ts: Date.now() });
+    // The server decides when the session ends; 400 days is the browser maximum.
+    res.cookies.set(SESSION_COOKIE, signedIn.token, { ...sessionCookie(req), maxAge: 400 * 24 * 60 * 60 });
+    return res;
   } catch (e: any) {
     return NextResponse.json({ error: e?.message ?? "Login failed" }, { status: 500 });
   }

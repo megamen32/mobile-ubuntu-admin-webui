@@ -29,10 +29,10 @@ export async function POST(req: NextRequest) {
     const target = (dest.endsWith("/") ? dest : dest + "/") + safeName;
 
     const content = Buffer.from(await file.arrayBuffer());
-    const provider = await getFsProvider(req);
+    const provider = await getFsProvider(req, auth.session);
     const ip = getClientIp(req);
 
-    await provider.writeFile(target, content.toString("utf8"));
+    await provider.writeFile(target, content);
 
     await recordAudit({
       username: auth.username,

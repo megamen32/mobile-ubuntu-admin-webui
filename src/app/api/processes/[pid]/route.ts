@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
-import { runShell } from "@/lib/server-exec";
+import { getServerContext } from "@/lib/server-context";
 import { recordAudit } from "@/lib/audit";
 import { getClientIp } from "@/lib/rate-limiter";
 
@@ -50,7 +50,8 @@ export async function DELETE(
   }
 
   const ip = getClientIp(req);
-  const r = await runShell(`kill -${sigName} ${pid} 2>&1`, { timeout: 5000 });
+  const ctx = await getServerContext(req, auth.session);
+  const r = await ctx.execAdmin(`kill -${sigName} ${pid} 2>&1`, { timeout: 5000 });
 
   if (r.exitCode !== 0) {
     await recordAudit({

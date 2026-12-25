@@ -1,17 +1,12 @@
-import { spawn, exec as execCb } from "child_process";
+import { exec as execCb } from "child_process";
 import { promisify } from "util";
-import path from "path";
-import fs from "fs/promises";
-import os from "os";
 
 const exec = promisify(execCb);
 
 /**
- * Server-side shell execution utilities.
- *
- * In a real Ubuntu deployment these run as the Next.js process user (root or
- * sudoer for systemd control). In the preview sandbox they fail — callers
- * must catch and fall back to mock data.
+ * Fixed commands the panel runs for itself, as its own service user, to learn
+ * about the host. Anything done for a signed-in user, or that contains user
+ * input, goes through the user's bridge instead (src/lib/bridge.ts).
  */
 
 export interface ExecResult {
@@ -64,13 +59,8 @@ export async function hasSystemd(): Promise<boolean> {
 let _hasJournal: boolean | null = null;
 export async function hasJournalctl(): Promise<boolean> {
   if (_hasJournal !== null) return _hasJournal;
-  try {
-    // `--list-boots` requires the journal to actually exist; `--version` doesn't.
-    const r = await runShell("journalctl --list-boots --no-pager 2>/dev/null | head -1", { timeout: 3000 });
-    _hasJournal = r.exitCode === 0 && r.stdout.trim().length > 0;
-  } catch {
-    _hasJournal = false;
-  }
+  // Whether the entries are readable depends on the signed-in user, not on us.
+  _hasJournal = (await hasSystemd()) && (await hasBin("journalctl"));
   return _hasJournal;
 }
 
@@ -82,23 +72,4 @@ export async function hasBin(bin: string): Promise<boolean> {
   const ok = r.exitCode === 0 && r.stdout.trim().length > 0;
   _binCache.set(bin, ok);
   return ok;
-}
-
-/** Check basic auth against local system users via `su` or fallback PAM. */
-export async function verifyCredentials(
-  username: string,
-  password: string
-): Promise<boolean> {
-  // Try `su` approach: `su -c true <user>` with password from stdin
-  // This is portable but requires the Next.js process to run as root.
-  try {
-    const r = await runShell(
-      `echo ${JSON.stringify(password)} | su -c 'exit 0' ${JSON.stringify(username)} 2>/dev/null`,
-      { timeout: 5000 }
-    );
-    if (r.exitCode === 0) return true;
-  } catch { /* fallthrough */ }
-  // Fallback: accept any non-empty pair in preview (dev mode)
-  // In production, deploy behind a reverse proxy with proper PAM auth.
-  return false;
 }

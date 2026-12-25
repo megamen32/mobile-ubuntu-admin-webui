@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — sign-in works like Cockpit
+**Everyone running 0.6.0 or older should update before exposing the panel.**
+- Sign in with a Linux account; PAM checks the password and `root` can't sign in directly
+- Everything runs with the rights of the signed-in user, root actions through their sudo
+- Every API route and terminal requires a live session, held in an `HttpOnly` cookie
+- The password is no longer kept in the browser
+- Saved servers and terminals belong to the user who created them
+- The file manager reports missing files and denied access instead of showing sample data
+
+### Removed
+- The preview sign-in, the unused `mini-services/pty-service`, and the port-forwarding rule in `Caddyfile`
+
+### Upgrading
+- Run `npx prisma db push` (adds the owner of a saved server), then add remote servers again
+- Run the service under an unprivileged account, see [DEPLOYMENT.md](DEPLOYMENT.md)
+
 ## [0.6.0] - 2026-07-06
 
 ### Multi-server support — complete

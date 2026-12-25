@@ -120,7 +120,8 @@ model DeviceSession {
  */
 model Server {
   id          String   @id @default(cuid())
-  name        String   @unique // display name + hostname label
+  owner       String   @default("") // Linux user who added it; only they can use it
+  name        String   // display name + hostname label
   host        String
   port        Int      @default(22)
   username    String
@@ -134,5 +135,6 @@ model Server {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  @@unique([owner, name])
   @@index([label])
 }

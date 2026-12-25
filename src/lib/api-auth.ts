@@ -1,42 +1,36 @@
 import { NextRequest, NextResponse } from "next/server";
-
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
+import { findSession, SESSION_COOKIE, type Session } from "@/lib/sessions";
 
 /**
- * Auth check — supports two methods:
- *
- * 1. Standard: `Authorization: Basic <base64(user:pass)>` header
- * 2. Query string: `?u=<user>&p=<pass>` — used by EventSource (SSE) which
- *    can't send custom headers.
- *
- * The query-string variant is required because EventSource API doesn't allow
- * setting headers. The URL is HTTPS-only in production, so credentials are
- * encrypted in transit.
+ * Every API route calls this first. A request is accepted only with the cookie
+ * of a live session, which exists only after PAM accepted the password.
  */
-export function checkAuth(req: NextRequest): { ok: boolean; username?: string } {
-  // Method 1: Authorization header
-  const hdr = req.headers.get("authorization") || "";
-  if (hdr.startsWith("Basic ")) {
-    try {
-      const decoded = Buffer.from(hdr.slice(6), "base64").toString("utf8");
-      const [username, password] = decoded.split(":");
-      if (!username || !password) return { ok: false };
-      return { ok: true, username };
-    } catch {
-      return { ok: false };
-    }
-  }
+export function checkAuth(
+  req: NextRequest
+): { ok: true; username: string; session: Session } | { ok: false; username?: undefined; session?: undefined } {
+  if (!isSameOrigin(req)) return { ok: false };
+  const session = findSession(req.cookies.get(SESSION_COOKIE)?.value);
+  return session ? { ok: true, username: session.username, session } : { ok: false };
+}
 
-  // Method 2: Query string (for SSE / EventSource)
-  const url = req.nextUrl;
-  const qUser = url.searchParams.get("u");
-  const qPass = url.searchParams.get("p");
-  if (qUser && qPass) {
-    return { ok: true, username: qUser };
+/** Cookies are sent automatically, so changes must come from our own pages. */
+function isSameOrigin(req: NextRequest): boolean {
+  if (req.method === "GET" || req.method === "HEAD") return true;
+  const site = req.headers.get("sec-fetch-site");
+  if (site) return site === "same-origin" || site === "none";
+  const origin = req.headers.get("origin");
+  if (!origin) return true; // not a browser
+  try {
+    return new URL(origin).host === req.headers.get("host");
+  } catch {
+    return false;
   }
+}
 
-  return { ok: false };
+/** Cookie settings shared by sign-in and sign-out. */
+export function sessionCookie(req: NextRequest) {
+  const proto = req.headers.get("x-forwarded-proto") || req.nextUrl.protocol.replace(":", "");
+  return { httpOnly: true, sameSite: "strict", secure: proto === "https", path: "/" } as const;
 }
 
 export function unauthorized() {

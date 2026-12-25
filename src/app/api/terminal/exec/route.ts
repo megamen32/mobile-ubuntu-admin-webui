@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
-import { runShell } from "@/lib/server-exec";
+import { shellQuote } from "@/lib/utils";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
  *   { cmd: string, cwd: string, sessionId: string }
  * Returns { stdout, stderr, exitCode, cwd }
  *
- * Each request spawns a fresh `bash -c "<cmd>"` with cwd set per session.
+ * Each request spawns a fresh `bash -c "<cmd>"` as the signed-in user.
  * Stateless per-command execution — well-suited to mobile (no full PTY).
  * cwd is passed by the client and persisted in localStorage for continuity.
  */
@@ -23,9 +23,11 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return unauthorized();
 
   try {
+    const { bridge } = auth.session;
+    const { stdout: home } = await bridge.exec("printf %s \"$HOME\"");
     const body = await req.json();
     const cmd = String(body.cmd ?? "");
-    const cwd = String(body.cwd || "/root");
+    const cwd = String(body.cwd || home);
 
     // Always handle cd specially — never shell out for it
     const trimmed = cmd.trim();
@@ -33,16 +35,15 @@ export async function POST(req: NextRequest) {
       const target = trimmed.slice(3).trim();
       let newCwd = cwd;
       if (target === "" || target === "~") {
-        newCwd = process.env.HOME || "/root";
+        newCwd = home;
       } else if (target.startsWith("/")) {
         newCwd = target;
       } else {
         newCwd = cwd === "/" ? "/" + target : cwd + "/" + target;
       }
-      const fs = await import("fs/promises");
       try {
-        const stat = await fs.stat(newCwd);
-        if (!stat.isDirectory()) {
+        const stat = await bridge.stat(newCwd);
+        if (!stat.isDir) {
           return NextResponse.json({
             stdout: "",
             stderr: `bash: cd: ${target}: Not a directory\n`,
@@ -77,7 +78,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ stdout: "", stderr: "", exitCode: 0, cwd, clear: true });
     }
 
-    const r = await runShell(`bash -c ${JSON.stringify(cmd)}`, { timeout: MAX_CMD_MS, cwd });
+    const r = await bridge.exec(`bash -c ${shellQuote(cmd)}`, { timeout: MAX_CMD_MS, cwd });
 
     let stdout = r.stdout;
     let stderr = r.stderr;

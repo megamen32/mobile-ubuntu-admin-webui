@@ -250,7 +250,7 @@
 │  │  SWR Cache (localStorage) + 30-day rolling session   │     │
 │  └──────────────────────────────────────────────────────┘     │
 └────────────────────────────────┬───────────────────────────────┘
-                                 │ Basic Auth
+                                 │ session cookie
                                  ▼
 ┌────────────────────────────────────────────────────────────────┐
 │                    Next.js 16 App Router                         │
@@ -268,10 +268,11 @@
 │  └──────────────────────────────────────────────────────┘      │
 │         │                  │                  │                 │
 │         ▼                  ▼                  ▼                 │
-│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐         │
-│  │  systemd /   │  │  bash -c     │  │  node-pty    │         │
-│  │  journalctl  │  │  (stateless) │  │  (PTY pool)  │         │
-│  └──────────────┘  └──────────────┘  └──────────────┘         │
+│  ┌──────────────────────────────────────────────────────┐      │
+│  │  One bridge process per sign-in, started by su (PAM) │      │
+│  │  runs as the signed-in user, root only through sudo  │      │
+│  │  systemd / journalctl · bash · node-pty · files      │      │
+│  └──────────────────────────────────────────────────────┘      │
 └────────────────────────────────────────────────────────────────┘
 ```
 
@@ -284,7 +285,8 @@
 ### Prerequisites
 - Ubuntu 20.04+ (or any systemd-based Linux) — installed on the host you want to manage
 - Bun (or Node.js 18+)
-- Root or sudoer account (for `systemctl` to actually control services)
+- A Linux account with a password; sudo rights to control services
+- `su` and `sudo` (installed on Ubuntu by default)
 
 ### Install
 
@@ -300,7 +302,7 @@ bun install
 bun run dev        # starts Next.js on :3000
 ```
 
-Open http://localhost:3000, enter any username/password (preview mode accepts any non-empty pair).
+Open http://localhost:3000 and sign in with your Linux user name and password on this machine.
 
 ### Production
 
@@ -309,7 +311,7 @@ bun run build
 bun run start      # or: use the systemd unit in scripts/ubuntu-admin.service
 ```
 
-For real auth, deploy behind a reverse proxy with PAM/sudo validation, then remove the fallback in `src/app/api/auth/login/route.ts`. Full guide in [DEPLOYMENT.md](DEPLOYMENT.md).
+Always put it behind HTTPS. Full guide in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ---
 
@@ -326,13 +328,13 @@ The whole UI is **mobile-first**:
 
 ## 🔐 Authentication
 
-- Credentials stored in `localStorage` (intentional — enables rolling sessions)
-- Each API call sends `Authorization: Basic <base64(user:pass)>` header
-- `lastActivity` timestamp refreshed on every call → **rolling 30-day expiry**
-- Active sessions never expire; only idle ones do
-- Click your avatar (top-right) to see remaining session time and sign out
+Sign-in works the way it does in [Cockpit](https://cockpit-project.org/):
 
-**Production warning**: storing passwords in localStorage is intentional for this admin tool, but means anyone with browser access can extract them. For multi-user production deployments, switch to NextAuth.js with proper session tokens.
+- You sign in with a **Linux account of the server**. PAM checks the password through `su`, so account locks, expiry and `pam_faillock` apply.
+- Each sign-in starts a small process ([`bridge/bridge.cjs`](bridge/bridge.cjs)) **as that user**. Commands, the terminal and file access run there, with that user's rights and nothing more.
+- **Root only through sudo.** If the user may use sudo, service control, the firewall and protected files work too. Without sudo these actions are refused. Signing in as `root` is off.
+- The browser holds a random token in an `HttpOnly` cookie. The password is not stored anywhere.
+- A session ends when you sign out, revoke it under *Sessions*, restart the panel, or leave it idle for 30 days.
 
 ---
 
@@ -347,7 +349,7 @@ The whole UI is **mobile-first**:
 | Caching | SWR pattern in `lib/api-client.ts` |
 | Terminal | xterm.js 6 + node-pty 1.1 |
 | Editor | CodeMirror 6 + language extensions |
-| Auth | Basic auth + rolling 30-day localStorage session |
+| Auth | Linux accounts through PAM, `HttpOnly` session cookie |
 | Icons | lucide-react |
 | Notifications | sonner |
 | Charts | recharts (available, not yet used) |
@@ -390,15 +392,14 @@ src/
 ├── lib/
 │   ├── auth.ts                   # 30-day rolling session
 │   ├── use-hash-route.ts         # #/service/nginx.service etc.
-│   ├── api-client.ts             # SWR cache + Basic auth
-│   ├── api-auth.ts               # Server-side auth check
+│   ├── api-client.ts             # SWR cache
+│   ├── api-auth.ts               # Session check for every API route
+│   ├── sessions.ts               # Signed-in sessions
+│   ├── bridge.ts                 # Client for bridge/bridge.cjs
 │   ├── server-exec.ts            # bash exec + systemd detection
 │   ├── pty-sessions/             # In-process PTY pool
 │   │   └── index.ts
-│   └── mock-data.ts              # Preview sandbox fallback
-│
-└── mini-services/
-    └── pty-service/              # Standalone socket.io PTY (reference)
+│   └── mock-data.ts              # Sample units and logs when systemd is not running
 ```
 
 ---
@@ -406,13 +407,13 @@ src/
 ## 🎯 Design Decisions
 
 ### Why HTTP long-polling for PTY instead of WebSocket?
-Originally implemented as a socket.io mini-service on port 3003, but Next.js rewrites couldn't reliably proxy WebSockets in some sandboxed environments. Moved PTY server inside the Next.js process using HTTP long-polling on port 3000. This keeps everything on a single externally-visible port and avoids proxy issues. The standalone `pty-service` is kept in `mini-services/` as reference for production deployments that prefer process isolation.
+Originally implemented as a socket.io mini-service on port 3003, but Next.js rewrites couldn't reliably proxy WebSockets in some sandboxed environments. Moved PTY server inside the Next.js process using HTTP long-polling on port 3000. This keeps everything on a single externally-visible port and avoids proxy issues.
 
 ### Why hash-based routing?
 The preview environment serves everything from `/`. Hash-based routing (`#/services`, `#/service/nginx.service`) lets users open service pages in new browser tabs without server-side route configuration. Each route is fully addressable and bookmarkable.
 
-### Why localStorage for credentials?
-The user requested rolling 30-day sessions refreshed on each use. Storing credentials locally (instead of a session token) lets the client re-authenticate each API call independently — no server-side session store needed, no token expiry race conditions. Trade-off: anyone with browser access can extract credentials. For multi-user production, use NextAuth.js with httpOnly cookies.
+### Why a process per sign-in?
+A web server that runs everything as itself has to be trusted with every request. Starting a process as the signed-in user lets the kernel enforce who may do what, and the panel itself needs no privileges.
 
 ### Why mock fallback in API routes?
 The preview sandbox doesn't have systemd running as PID 1. Each API route checks `hasSystemd()` / `hasJournalctl()` and returns realistic mock data when unavailable. This makes the UI fully demoable without a real Ubuntu host. On a real server, mock is never triggered.

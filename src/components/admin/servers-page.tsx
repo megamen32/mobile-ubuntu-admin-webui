@@ -76,10 +76,8 @@ export function ServersPage() {
   async function deleteServer(s: ServerInfo) {
     if (!confirm(`Delete server "${s.name}"?`)) return;
     try {
-      const auth = JSON.parse(localStorage.getItem("ub-admin:auth") || "{}");
       await fetch(`/api/servers/${s.id}`, {
         method: "DELETE",
-        headers: { Authorization: "Basic " + btoa(`${auth.username}:${auth.password}`) },
       });
       toast.success(`Deleted ${s.name}`);
       load(true);
@@ -90,12 +88,10 @@ export function ServersPage() {
 
   async function testServer(s: ServerInfo) {
     try {
-      const auth = JSON.parse(localStorage.getItem("ub-admin:auth") || "{}");
       const res = await fetch(`/api/servers/${s.id}/test`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": "Basic " + btoa(`${auth.username}:${auth.password}`),
         },
         body: "{}",
       });
@@ -294,7 +290,6 @@ function ServerForm({
     }
     setSaving(true);
     try {
-      const auth = JSON.parse(localStorage.getItem("ub-admin:auth") || "{}");
       const body: any = {
         name, host, port: Number(port), username, authMethod, label,
       };
@@ -311,7 +306,6 @@ function ServerForm({
         method,
         headers: {
           "Content-Type": "application/json",
-          "Authorization": "Basic " + btoa(`${auth.username}:${auth.password}`),
         },
         body: JSON.stringify(body),
       });

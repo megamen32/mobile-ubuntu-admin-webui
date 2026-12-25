@@ -1,10 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
-import { runShell, hasBin } from "@/lib/server-exec";
+import { hasBin } from "@/lib/server-exec";
 import { getServerContext } from "@/lib/server-context";
-import fs from "fs/promises";
 import path from "path";
-import os from "os";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,7 +25,7 @@ export async function POST(req: NextRequest) {
   const auth = checkAuth(req);
   if (!auth.ok) return unauthorized();
 
-  const ctx = await getServerContext(req);
+  const ctx = await getServerContext(req, auth.session);
   // For remote, skip hasBin check (assume binaries are present)
   const checkBin = async (bin: string) => ctx.mode === "local" ? hasBin(bin) : true;
 

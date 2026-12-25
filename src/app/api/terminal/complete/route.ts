@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
-import { runShell } from "@/lib/server-exec";
+import { shellQuote } from "@/lib/utils";
 import { mockBashComplete } from "@/lib/mock-data";
 
 export const runtime = "nodejs";
@@ -16,11 +16,11 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return unauthorized();
 
   let line = "";
-  let cwd = "/root";
+  let cwd = "";
   try {
     const body = await req.json();
     line = String(body.line ?? "");
-    cwd = String(body.cwd || "/root");
+    cwd = String(body.cwd || "");
   } catch {
     return NextResponse.json({ error: "Invalid body" }, { status: 400 });
   }
@@ -32,16 +32,16 @@ export async function POST(req: NextRequest) {
 
     if (parts.length === 1) {
       // command completion
-      const r = await runShell(
-        `bash -c 'compgen -A command -- ${JSON.stringify(line)}' 2>/dev/null`,
+      const r = await auth.session.bridge.exec(
+        `bash -c 'compgen -A command -- "$1"' _ ${shellQuote(line)} 2>/dev/null`,
         { timeout: 3000 }
       );
       completions = r.stdout.split("\n").filter(Boolean);
     } else {
       // file completion
-      const r = await runShell(
-        `bash -c 'compgen -A file -- ${JSON.stringify(last)}' 2>/dev/null`,
-        { timeout: 3000, cwd }
+      const r = await auth.session.bridge.exec(
+        `bash -c 'compgen -A file -- "$1"' _ ${shellQuote(last)} 2>/dev/null`,
+        { timeout: 3000, cwd: cwd || undefined }
       );
       completions = r.stdout.split("\n").filter(Boolean);
 

@@ -5,12 +5,12 @@ After=network.target
 
 [Service]
 Type=simple
-User=root
-Group=root
+# An unprivileged account: users sign in with their own, through su and sudo
+User=ubuntu-admin
+Group=ubuntu-admin
 WorkingDirectory=/opt/ubuntu-admin
 Environment=NODE_ENV=production
 Environment=DATABASE_URL=file:/opt/ubuntu-admin/data/admin.db
-Environment=SHELL=/bin/bash
 Environment=AUDIT_LOG_ENABLED=true
 Environment=RATE_LIMIT_LOGIN_PER_WINDOW=5
 Environment=RATE_LIMIT_WINDOW_MS=900000
@@ -21,11 +21,8 @@ StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=ubuntu-admin
 
-# Hardening
+# Users' own processes start from here, so the unit must not restrict them
 NoNewPrivileges=false
-ProtectSystem=false
-ProtectHome=false
-PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target

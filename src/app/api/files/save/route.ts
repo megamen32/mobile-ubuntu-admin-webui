@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
 import { getFsProvider } from "@/lib/fs-provider";
-import { MOCK_FILE_CONTENTS } from "@/lib/mock-data";
 import { recordAudit } from "@/lib/audit";
 import { getClientIp } from "@/lib/rate-limiter";
 
@@ -25,29 +24,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Path required" }, { status: 400 });
     }
 
-    const provider = await getFsProvider(req);
+    const provider = await getFsProvider(req, auth.session);
     const ip = getClientIp(req);
 
-    try {
-      await provider.writeFile(target, content);
+    await provider.writeFile(target, content);
 
-      await recordAudit({
-        username: auth.username,
-        action: "file.save",
-        target,
-        ip,
-        meta: provider.isLocal ? undefined : { remote: true },
-      });
+    await recordAudit({
+      username: auth.username,
+      action: "file.save",
+      target,
+      ip,
+      meta: provider.isLocal ? undefined : { remote: true },
+    });
 
-      return NextResponse.json({ ok: true, size: content.length, ts: Date.now() });
-    } catch (e: any) {
-      // Mock fallback (local preview only)
-      if (provider.isLocal) {
-        MOCK_FILE_CONTENTS[target] = content;
-        return NextResponse.json({ ok: true, size: content.length, mock: true, ts: Date.now() });
-      }
-      throw e;
-    }
+    return NextResponse.json({ ok: true, size: content.length, ts: Date.now() });
   } catch (e: any) {
     return NextResponse.json({ error: e?.message ?? "Save failed" }, { status: 500 });
   }

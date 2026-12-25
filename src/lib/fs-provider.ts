@@ -2,14 +2,15 @@ import { Client } from "ssh2";
 import { getConnection, type SshServerConfig } from "@/lib/ssh-pool";
 import { getSshConnection } from "@/lib/server-context";
 import { NextRequest } from "next/server";
-import { stat, readdir, readFile, writeFile, mkdir, unlink, rename } from "fs/promises";
-import { join } from "path";
+import type { Session } from "@/lib/sessions";
+import type { Bridge } from "@/lib/bridge";
 
 /**
  * File system abstraction — works for both local fs and remote SFTP.
  *
  * Used by /api/files/* routes. When X-Server-Id header is set, all operations
- * go through SFTP via the SSH connection pool. Otherwise, local fs.
+ * go through SFTP via the SSH connection pool. Otherwise, the local fs with the
+ * rights of the signed-in user.
  */
 
 export interface DirEntry {
@@ -27,7 +28,7 @@ export interface FsProvider {
   /** Read file content as string */
   readFile(path: string): Promise<{ content: string; size: number; mtime: number }>;
   /** Write file content */
-  writeFile(path: string, content: string): Promise<void>;
+  writeFile(path: string, content: string | Buffer): Promise<void>;
   /** Create directory */
   mkdir(path: string): Promise<void>;
   /** Delete file or directory */
@@ -37,63 +38,38 @@ export interface FsProvider {
 }
 
 /** Get the appropriate FS provider based on request (local or SFTP) */
-export async function getFsProvider(req: NextRequest): Promise<FsProvider> {
-  const sshResult = await getSshConnection(req);
+export async function getFsProvider(req: NextRequest, session: Session): Promise<FsProvider> {
+  const sshResult = await getSshConnection(req, session);
   if (!sshResult) {
-    return new LocalFsProvider();
+    return new LocalFsProvider(session.bridge);
   }
   return new SftpProvider(sshResult.conn);
 }
 
-/** Local filesystem provider */
+/** Local filesystem, reached through the user's bridge */
 class LocalFsProvider implements FsProvider {
   isLocal = true;
+  private bridge: Bridge;
+
+  constructor(bridge: Bridge) {
+    this.bridge = bridge;
+  }
 
   async listDir(dirPath: string): Promise<DirEntry[]> {
-    const entries = await readdir(dirPath, { withFileTypes: true });
-    const out: DirEntry[] = [];
-    for (const e of entries) {
-      try {
-        const es = await stat(join(dirPath, e.name));
-        out.push({
-          name: e.name,
-          isDir: e.isDirectory(),
-          size: es.size,
-          mtime: es.mtimeMs,
-          mode: "0" + (es.mode & 0o777).toString(8),
-        });
-      } catch { /* skip unreadable */ }
-    }
-    out.sort((a, b) => (b.isDir ? 1 : 0) - (a.isDir ? 1 : 0) || a.name.localeCompare(b.name));
-    return out;
+    const out = await this.bridge.list(dirPath);
+    return out.sort((a, b) => (b.isDir ? 1 : 0) - (a.isDir ? 1 : 0) || a.name.localeCompare(b.name));
   }
 
   async readFile(filePath: string): Promise<{ content: string; size: number; mtime: number }> {
-    const s = await stat(filePath);
-    const content = await readFile(filePath, "utf8");
-    return { content, size: s.size, mtime: s.mtimeMs };
+    const s = await this.bridge.stat(filePath);
+    const content = (await this.bridge.readFile(filePath)).toString("utf8");
+    return { content, size: s.size, mtime: s.mtime };
   }
 
-  async writeFile(filePath: string, content: string): Promise<void> {
-    await writeFile(filePath, content, "utf8");
-  }
-
-  async mkdir(dirPath: string): Promise<void> {
-    await mkdir(dirPath, { recursive: true });
-  }
-
-  async unlink(path: string): Promise<void> {
-    const s = await stat(path);
-    if (s.isDirectory()) {
-      await import("fs/promises").then(fs => fs.rm(path, { recursive: true }));
-    } else {
-      await unlink(path);
-    }
-  }
-
-  async rename(oldPath: string, newPath: string): Promise<void> {
-    await rename(oldPath, newPath);
-  }
+  writeFile(filePath: string, content: string | Buffer) { return this.bridge.writeFile(filePath, content); }
+  mkdir(dirPath: string) { return this.bridge.mkdir(dirPath); }
+  unlink(path: string) { return this.bridge.remove(path); }
+  rename(oldPath: string, newPath: string) { return this.bridge.rename(oldPath, newPath); }
 }
 
 /** SFTP provider — uses ssh2 sftp() channel */
@@ -160,13 +136,13 @@ class SftpProvider implements FsProvider {
     });
   }
 
-  async writeFile(filePath: string, content: string): Promise<void> {
+  async writeFile(filePath: string, content: string | Buffer): Promise<void> {
     const sftp = await this.getSftp();
     return new Promise((resolve, reject) => {
       const stream = sftp.createWriteStream(filePath);
       stream.on("finish", () => resolve());
       stream.on("error", reject);
-      stream.end(content, "utf8");
+      stream.end(content);
     });
   }
 

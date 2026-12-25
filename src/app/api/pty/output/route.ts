@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "sessionId required" }, { status: 400 });
   }
 
-  const session = getSession(sessionId);
+  const session = getSession(sessionId, auth.username);
   if (!session) {
     return NextResponse.json({ error: "Session not found", exit: true, exitCode: -1 }, { status: 404 });
   }

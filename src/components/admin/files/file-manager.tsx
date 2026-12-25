@@ -96,11 +96,8 @@ export function FileManager() {
 
   async function handleDownload(entry: DirEntry) {
     if (entry.isDir) return;
-    const auth = JSON.parse(localStorage.getItem("ub-admin:auth") || "{}");
     const url = `/api/files/download?path=${encodeURIComponent(path === "/" ? "/" + entry.name : path + "/" + entry.name)}`;
-    const res = await fetch(url, {
-      headers: { Authorization: "Basic " + btoa(`${auth.username}:${auth.password}`) },
-    });
+    const res = await fetch(url);
     if (!res.ok) {
       toast.error("Download failed");
       return;
@@ -116,13 +113,11 @@ export function FileManager() {
 
   async function handleUpload(file: File) {
     try {
-      const auth = JSON.parse(localStorage.getItem("ub-admin:auth") || "{}");
       const form = new FormData();
       form.append("dest", path);
       form.append("file", file);
       const res = await fetch("/api/files/upload", {
         method: "POST",
-        headers: { Authorization: "Basic " + btoa(`${auth.username}:${auth.password}`) },
         body: form,
       });
       if (!res.ok) throw new Error("Upload failed");

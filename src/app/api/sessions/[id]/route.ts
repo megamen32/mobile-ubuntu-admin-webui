@@ -2,15 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
 import { db } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
+import { endDevice } from "@/lib/sessions";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
  * DELETE /api/sessions/[id]
- *   Revokes (deletes) a device session. The revoked device's credentials will
- *   still work — we just mark the session as "known to be untrusted". For real
- *   revocation, the user should change their password.
+ *   Signs that device out and ends everything it was running.
  */
 export async function DELETE(
   req: NextRequest,
@@ -31,6 +30,7 @@ export async function DELETE(
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
+    endDevice(session.username, session.deviceId);
     await db.deviceSession.delete({ where: { id } });
 
     await recordAudit({

@@ -31,7 +31,7 @@ export async function PUT(
   const { name, host, port, username, authMethod, password, keyName, passphrase, label } = body;
 
   try {
-    const existing = await db.server.findUnique({ where: { id } });
+    const existing = await db.server.findFirst({ where: { id, owner: auth.username } });
     if (!existing) {
       return NextResponse.json({ error: "Server not found" }, { status: 404 });
     }
@@ -79,7 +79,7 @@ export async function DELETE(
   const { id } = await params;
 
   try {
-    const server = await db.server.findUnique({ where: { id } });
+    const server = await db.server.findFirst({ where: { id, owner: auth.username } });
     if (!server) {
       return NextResponse.json({ error: "Server not found" }, { status: 404 });
     }

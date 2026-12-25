@@ -79,7 +79,7 @@ export async function DELETE(req: NextRequest) {
   }
 
   try {
-    await db.pushSubscription.deleteMany({ where: { endpoint } });
+    await db.pushSubscription.deleteMany({ where: { endpoint, username: auth.username } });
   } catch (e: any) {
     console.warn("[notifications] unsubscribe DB error:", e?.message);
   }

@@ -1,7 +1,4 @@
 import { Client, ClientChannel, ConnectConfig } from "ssh2";
-import { readFileSync, existsSync } from "fs";
-import { homedir } from "os";
-import { join } from "path";
 
 /**
  * SSH connection pool — maintains persistent SSH connections to remote servers.
@@ -14,7 +11,7 @@ import { join } from "path";
  *
  * Auth methods (both supported, per server config):
  *  1. Password auth
- *  2. Public key auth — key file read from ~/.ssh/<keyName>
+ *  2. Public key auth — key file read from the user's ~/.ssh/<keyName>
  *     (server registry stores only the key filename, not the key content)
  */
 
@@ -26,7 +23,7 @@ export interface SshServerConfig {
   username: string;
   authMethod: "password" | "key";
   password?: string;        // for password auth (encrypted at rest in DB)
-  keyName?: string;         // for key auth — filename in ~/.ssh/
+  privateKey?: Buffer;      // for key auth — read from the user's ~/.ssh/
   passphrase?: string;      // optional passphrase for encrypted keys
 }
 
@@ -51,13 +48,6 @@ setInterval(() => {
   }
 }, 60_000).unref();
 
-/** Resolve key path: keyName can be absolute or relative to ~/.ssh/ */
-function resolveKeyPath(keyName: string): string {
-  if (keyName.startsWith("/")) return keyName;
-  if (keyName.startsWith("~")) return keyName.replace(/^~/, homedir());
-  return join(homedir(), ".ssh", keyName);
-}
-
 /** Build ssh2 ConnectConfig from server config */
 function buildConnectConfig(server: SshServerConfig): ConnectConfig {
   const cfg: ConnectConfig = {
@@ -68,19 +58,9 @@ function buildConnectConfig(server: SshServerConfig): ConnectConfig {
     keepaliveInterval: 30_000,
   };
 
-  if (server.authMethod === "key" && server.keyName) {
-    const keyPath = resolveKeyPath(server.keyName);
-    if (!existsSync(keyPath)) {
-      throw new Error(`SSH key not found: ${keyPath}`);
-    }
-    try {
-      cfg.privateKey = readFileSync(keyPath);
-      if (server.passphrase) {
-        cfg.passphrase = server.passphrase;
-      }
-    } catch (e: any) {
-      throw new Error(`Failed to read SSH key ${keyPath}: ${e?.message}`);
-    }
+  if (server.authMethod === "key" && server.privateKey) {
+    cfg.privateKey = server.privateKey;
+    if (server.passphrase) cfg.passphrase = server.passphrase;
   } else if (server.authMethod === "password" && server.password) {
     cfg.password = server.password;
   } else {

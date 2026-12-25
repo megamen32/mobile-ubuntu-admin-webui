@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "sessionId, cols, rows required" }, { status: 400 });
   }
 
-  const session = getSession(sessionId);
+  const session = getSession(sessionId, auth.username);
   if (!session) {
     return NextResponse.json({ error: "Session not found" }, { status: 404 });
   }

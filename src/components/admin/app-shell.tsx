@@ -1,7 +1,7 @@
 "use client";
 
 import { useHashRoute, buildHref } from "@/lib/use-hash-route";
-import { getAuth, clearAuth, msUntilExpiry, SESSION_TTL } from "@/lib/auth";
+import { getAuth, signOut, msUntilExpiry, SESSION_TTL } from "@/lib/auth";
 import { useFailedServicesNotifications } from "@/lib/use-notifications";
 import { OfflineBanner } from "@/lib/use-online-status";
 import { useOfflineQueue } from "@/lib/offline-queue";
@@ -279,8 +279,8 @@ export function AppShell({ children, onLogout }: Props) {
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 className="text-destructive focus:text-destructive cursor-pointer"
-                onClick={() => {
-                  clearAuth();
+                onClick={async () => {
+                  await signOut();
                   onLogout();
                 }}
               >

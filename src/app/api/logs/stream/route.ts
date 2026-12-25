@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
-import { spawn, ChildProcess } from "child_process";
+import type { BridgeStream } from "@/lib/bridge";
 import { hasJournalctl, hasSystemd } from "@/lib/server-exec";
 import { getServerContext, getSshConnection } from "@/lib/server-context";
 import { generateMockLogs } from "@/lib/mock-data";
@@ -8,14 +8,14 @@ import { Client } from "ssh2";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60 * 60;
+export const maxDuration = 3600;
 
 /**
  * GET /api/logs/stream?since=1h&priority=err&unit=nginx&lines=50
  *
  * SSE stream of journalctl -f output. Supports multi-server via X-Server-Id.
  *
- * For local: spawns `journalctl -f` process, pipes stdout as SSE events.
+ * For local: runs `journalctl -f` in the user's bridge, pipes stdout as SSE events.
  * For remote: opens SSH shell running `journalctl -f`, pipes output.
  *
  * On client disconnect, the process/SSH channel is killed.
@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
   const auth = checkAuth(req);
   if (!auth.ok) return unauthorized();
 
-  const ctx = await getServerContext(req);
+  const ctx = await getServerContext(req, auth.session);
   const sp = req.nextUrl.searchParams;
   const since = sp.get("since") || "1h";
   const priority = sp.get("priority");
@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       let closed = false;
-      let child: ChildProcess | null = null;
+      let child: BridgeStream | null = null;
       let sshStream: any = null;
       let sshConn: Client | null = null;
       let mockTimer: NodeJS.Timeout | null = null;
@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
         if (closed) return;
         closed = true;
         if (child) {
-          try { child.kill("SIGTERM"); } catch { /* ignore */ }
+          try { child.kill(); } catch { /* ignore */ }
           child = null;
         }
         if (sshStream) {
@@ -106,46 +106,30 @@ export async function GET(req: NextRequest) {
         const cmd = args.join(" ");
 
         if (ctx.mode === "local") {
-          // Local: spawn journalctl directly
-          try {
-            child = spawn(args[0], args.slice(1), { stdio: ["ignore", "pipe", "pipe"] });
-          } catch (e: any) {
-            send("error", { error: `Failed to spawn journalctl: ${e?.message}` });
-            close();
-            return;
-          }
-
           send("status", { status: "following", mock: false, command: cmd });
-
           let buffer = "";
-          child.stdout?.on("data", (chunk: Buffer) => {
-            if (closed) return;
-            buffer += chunk.toString("utf8");
-            const lines = buffer.split("\n");
-            buffer = lines.pop() || "";
-            for (const line of lines) {
-              if (line.trim()) send("log", { line, ts: Date.now() });
-            }
-          });
-
-          child.stderr?.on("data", (chunk: Buffer) => {
-            console.warn("[sse logs] journalctl stderr:", chunk.toString("utf8"));
-          });
-
-          child.on("exit", (code, signal) => {
-            if (!closed) {
-              send("status", { status: "exited", code, signal });
+          const { bridge } = auth.session;
+          child = bridge.stream(args, {
+            onData(chunk) {
+              buffer += chunk.toString("utf8");
+              const lines = buffer.split("\n");
+              buffer = lines.pop() || "";
+              for (const line of lines) {
+                if (line.trim()) send("log", { line, ts: Date.now() });
+              }
+            },
+            onStderr(chunk) {
+              console.warn("[sse logs] journalctl stderr:", chunk.toString("utf8"));
+            },
+            onExit(code) {
+              send("status", { status: "exited", code });
               close();
-            }
-          });
-
-          child.on("error", (err) => {
-            send("error", { error: `journalctl error: ${err.message}` });
-            close();
-          });
+            },
+          }, bridge.admin);
+          if (closed) child.kill(); // the client left while we were starting
         } else {
           // Remote: SSH exec journalctl
-          const sshResult = await getSshConnection(req);
+          const sshResult = await getSshConnection(req, auth.session);
           if (!sshResult) {
             send("error", { error: "Failed to get SSH connection" });
             close();

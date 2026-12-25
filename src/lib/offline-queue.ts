@@ -22,7 +22,6 @@ export interface QueuedAction {
   body: any;
   description: string;        // human-readable ("Start nginx.service")
   queuedAt: number;
-  authHeader: string;         // basic auth (needed when retrying)
 }
 
 let _cache: QueuedAction[] | null = null;
@@ -92,7 +91,6 @@ export async function processQueue(onProgress?: (action: QueuedAction, success: 
         method: action.method,
         headers: {
           "Content-Type": "application/json",
-          "Authorization": action.authHeader,
         },
         body: JSON.stringify(action.body),
       });

@@ -122,11 +122,7 @@ export function FileEditor({ filePath }: Props) {
   }
 
   async function handleDownload() {
-    const auth = JSON.parse(localStorage.getItem("ub-admin:auth") || "{}");
-    const res = await fetch(
-      `/api/files/download?path=${encodeURIComponent(filePath)}`,
-      { headers: { Authorization: "Basic " + btoa(`${auth.username}:${auth.password}`) } }
-    );
+    const res = await fetch(`/api/files/download?path=${encodeURIComponent(filePath)}`);
     if (!res.ok) {
       toast.error("Download failed");
       return;

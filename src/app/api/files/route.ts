@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
 import { getFsProvider } from "@/lib/fs-provider";
-import { MOCK_FILE_TREE, MOCK_FILE_CONTENTS } from "@/lib/mock-data";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,60 +25,20 @@ export async function GET(req: NextRequest) {
   target = target.replace(/\/+/g, "/").replace(/\/$/, "") || "/";
 
   try {
-    const provider = await getFsProvider(req);
+    const provider = await getFsProvider(req, auth.session);
 
-    // Try real first (works for both local and SFTP)
     try {
-      // For local: check if it's a file or dir by trying listDir first
-      // For SFTP: same approach
       const entries = await provider.listDir(target);
       return NextResponse.json({ path: target, entries, mock: false, ts: Date.now() });
     } catch (listErr: any) {
-      // If listDir failed, maybe it's a file
-      try {
-        const { content, size, mtime } = await provider.readFile(target);
-        return NextResponse.json({
-          path: target,
-          content,
-          size,
-          mtime,
-          isFile: true,
-          mock: false,
-          ts: Date.now(),
-        });
-      } catch {
-        // Not a file either — rethrow for mock fallback (local only)
-        if (!provider.isLocal) throw listErr;
-        throw listErr;
-      }
+      if (["ENOENT", "EACCES", "EPERM"].includes(listErr?.code)) throw listErr;
+      // Not a directory — maybe it's a file
+      const { content, size, mtime } = await provider.readFile(target);
+      return NextResponse.json({ path: target, content, size, mtime, isFile: true, mock: false, ts: Date.now() });
     }
-  } catch {
-    // Mock fallback (local mode only — when path doesn't exist)
-    if (MOCK_FILE_TREE[target]) {
-      const entries = MOCK_FILE_TREE[target].map(name => {
-        const childPath = target === "/" ? "/" + name : target + "/" + name;
-        const isDir = !name.includes(".") || !!MOCK_FILE_TREE[childPath];
-        return {
-          name,
-          isDir,
-          size: isDir ? 0 : (MOCK_FILE_CONTENTS[childPath]?.length ?? 1024),
-          mtime: Date.now() - Math.random() * 86_400_000 * 30,
-          mode: isDir ? "0755" : "0644",
-        };
-      });
-      entries.sort((a: any, b: any) => (b.isDir ? 1 : 0) - (a.isDir ? 1 : 0) || a.name.localeCompare(b.name));
-      return NextResponse.json({ path: target, entries, mock: true, ts: Date.now() });
-    }
-    if (MOCK_FILE_CONTENTS[target]) {
-      return NextResponse.json({
-        path: target,
-        content: MOCK_FILE_CONTENTS[target],
-        size: MOCK_FILE_CONTENTS[target].length,
-        mtime: Date.now() - 86_400_000,
-        isFile: true,
-        mock: true,
-        ts: Date.now(),
-      });
+  } catch (e: any) {
+    if (e?.code === "EACCES" || e?.code === "EPERM") {
+      return NextResponse.json({ error: `Permission denied: ${target}` }, { status: 403 });
     }
     return NextResponse.json({ error: `Path not found: ${target}` }, { status: 404 });
   }
@@ -95,7 +54,7 @@ export async function POST(req: NextRequest) {
     const target = String(body.path || "/");
     const newPath = body.newPath ? String(body.newPath) : undefined;
 
-    const provider = await getFsProvider(req);
+    const provider = await getFsProvider(req, auth.session);
 
     if (action === "mkdir") {
       await provider.mkdir(target);

@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
 import { getFsProvider } from "@/lib/fs-provider";
-import { MOCK_FILE_CONTENTS } from "@/lib/mock-data";
-import { getSshConnection } from "@/lib/server-context";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,46 +19,34 @@ export async function GET(req: NextRequest) {
   const basename = target.split("/").pop() || "file.txt";
 
   try {
-    const provider = await getFsProvider(req);
+    const provider = await getFsProvider(req, auth.session);
 
-    // For SFTP, we need to stream binary data; for local, we can stream directly
     if (provider.isLocal) {
-      // Local: use streaming Response for efficiency
-      const sshResult = await getSshConnection(req);
-      if (!sshResult) {
-        // truly local
-        const { readFile } = await import("fs/promises");
-        const { stat } = await import("fs/promises");
-        try {
-          const s = await stat(target);
-          if (!s.isFile()) {
-            return NextResponse.json({ error: "Not a file" }, { status: 400 });
-          }
-          const content = await readFile(target);
-          return new NextResponse(content as any, {
-            status: 200,
-            headers: {
-              "Content-Type": "application/octet-stream",
-              "Content-Disposition": `attachment; filename="${basename.replace(/[^a-zA-Z0-9._-]/g, "_")}"`,
-              "Content-Length": String(s.size),
-            },
-          });
-        } catch {
-          // Mock fallback
-          if (MOCK_FILE_CONTENTS[target]) {
-            const content = MOCK_FILE_CONTENTS[target];
-            return new NextResponse(content, {
-              status: 200,
-              headers: {
-                "Content-Type": "application/octet-stream",
-                "Content-Disposition": `attachment; filename="${basename.replace(/[^a-zA-Z0-9._-]/g, "_")}"`,
-                "Content-Length": String(content.length),
-              },
-            });
-          }
-          return NextResponse.json({ error: `File not found: ${target}` }, { status: 404 });
-        }
+      const { bridge } = auth.session;
+      const info = await bridge.stat(target);
+      if (!info.isFile) {
+        return NextResponse.json({ error: "Not a file" }, { status: 400 });
       }
+      const chunks = bridge.read(target);
+      const first = await chunks.next(); // report "permission denied" before streaming
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          if (first.value) controller.enqueue(first.value);
+          if (first.done) controller.close();
+        },
+        async pull(controller) {
+          const { value, done } = await chunks.next();
+          if (done) controller.close();
+          else controller.enqueue(value);
+        },
+      });
+      return new NextResponse(body, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Content-Disposition": `attachment; filename="${basename.replace(/[^a-zA-Z0-9._-]/g, "_")}"`,
+        },
+      });
     }
 
     // SFTP mode

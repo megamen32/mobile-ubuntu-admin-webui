@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
-import { runShell, hasJournalctl } from "@/lib/server-exec";
+import { hasJournalctl } from "@/lib/server-exec";
+import { shellQuote } from "@/lib/utils";
 import { generateMockLogs } from "@/lib/mock-data";
 
 export const runtime = "nodejs";
@@ -31,11 +32,12 @@ export async function GET(req: NextRequest) {
   }
 
   const args: string[] = ["journalctl", "--no-pager", "-o", "short-iso", "-n", String(lines)];
-  if (since) args.push("--since=" + JSON.stringify(since));
-  if (priority) args.push("-p", JSON.stringify(priority));
+  if (since) args.push(shellQuote("--since=" + since));
+  if (priority) args.push("-p", shellQuote(priority));
   if (unit) args.push("-u", unit.replace(/[^a-zA-Z0-9_.@-]/g, ""));
 
-  const r = await runShell(args.join(" ") + " 2>&1", { timeout: 20_000 });
+  const { bridge } = auth.session;
+  const r = await bridge.exec(args.join(" ") + " 2>&1", { timeout: 20_000, root: bridge.admin });
   if (r.exitCode !== 0) {
     return NextResponse.json(
       { error: r.stderr || "journalctl failed", exitCode: r.exitCode },

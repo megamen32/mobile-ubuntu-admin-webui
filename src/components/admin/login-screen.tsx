@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { setAuth, getAuth } from "@/lib/auth";
+import { setAuth, getDeviceId } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -38,15 +38,13 @@ export function LoginScreen({ onLogin }: Props) {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, deviceId: getDeviceId() }),
       });
       if (!res.ok) {
         const b = await res.json().catch(() => ({ error: "Login failed" }));
         throw new Error(b.error || "Login failed");
       }
-      // Save credentials client-side. Note: storing password in localStorage
-      // is intentional per user requirement (rolling 30-day session).
-      setAuth(username, password, serverLabel || undefined);
+      setAuth(username, serverLabel || undefined);
       onLogin();
     } catch (e: any) {
       setError(e?.message ?? "Login failed");
@@ -89,7 +87,7 @@ export function LoginScreen({ onLogin }: Props) {
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 className="pl-9 h-12 bg-card border-border"
-                placeholder="root"
+                placeholder="your Linux user"
                 required
               />
             </div>
@@ -154,7 +152,7 @@ export function LoginScreen({ onLogin }: Props) {
         </form>
 
         <p className="text-xs text-center text-muted-foreground leading-relaxed">
-          Credentials stored locally on this device. Session expires after 30 days of inactivity.
+          Sign in with your Linux account on this server. Root actions need sudo rights.
         </p>
       </div>
     </div>

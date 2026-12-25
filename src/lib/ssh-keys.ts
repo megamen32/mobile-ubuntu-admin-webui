@@ -1,33 +1,17 @@
-import { readdir, stat } from "fs/promises";
-import { join } from "path";
-import { homedir } from "os";
+import type { Bridge } from "@/lib/bridge";
 
 /**
- * List available SSH keys in ~/.ssh/ — used by the manage servers UI to
- * populate the key dropdown when adding a server.
- *
- * Returns filenames (not full paths). Files starting with "." are skipped.
- * Common public key extensions (.pub) are filtered out — we want private keys.
+ * List the private keys in the signed-in user's ~/.ssh/ — used by the manage
+ * servers UI to populate the key dropdown when adding a server.
  */
-export async function listSshKeys(): Promise<string[]> {
-  const sshDir = join(homedir(), ".ssh");
+export async function listSshKeys(bridge: Bridge): Promise<string[]> {
+  const notKeys = ["known_hosts", "known_hosts.old", "authorized_keys", "config"];
   try {
-    const entries = await readdir(sshDir);
-    const keys: string[] = [];
-    for (const name of entries) {
-      if (name.startsWith(".")) continue;
-      if (name.endsWith(".pub")) continue; // public key — skip
-      if (name === "known_hosts" || name === "authorized_keys" || name === "config") continue;
-      try {
-        const filePath = join(sshDir, name);
-        const s = await stat(filePath);
-        if (!s.isFile()) continue;
-        // Heuristic: skip files > 100KB (unlikely to be keys)
-        if (s.size > 100 * 1024) continue;
-        keys.push(name);
-      } catch { /* skip unreadable */ }
-    }
-    return keys.sort();
+    return (await bridge.list("~/.ssh"))
+      .filter((f) => !f.isDir && f.size <= 100 * 1024)
+      .map((f) => f.name)
+      .filter((n) => !n.startsWith(".") && !n.endsWith(".pub") && !notKeys.includes(n))
+      .sort();
   } catch {
     return [];
   }

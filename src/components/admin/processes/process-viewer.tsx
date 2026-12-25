@@ -109,10 +109,8 @@ export function ProcessViewer() {
     if (!confirm(`Send SIG${signal === "kill" ? "KILL" : "TERM"} to PID ${pid}?`)) return;
     setKilling(pid);
     try {
-      const auth = JSON.parse(localStorage.getItem("ub-admin:auth") || "{}");
       const res = await fetch(`/api/processes/${pid}?signal=${signal}`, {
         method: "DELETE",
-        headers: { Authorization: "Basic " + btoa(`${auth.username}:${auth.password}`) },
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));

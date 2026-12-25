@@ -1,12 +1,12 @@
 import { NextRequest } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
-import { spawn, ChildProcess } from "child_process";
+import type { BridgeStream } from "@/lib/bridge";
 import { hasJournalctl, hasSystemd } from "@/lib/server-exec";
 import { generateMockLogs } from "@/lib/mock-data";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60 * 60;
+export const maxDuration = 3600;
 
 /**
  * GET /api/services/[name]/logs/stream?lines=50
@@ -39,7 +39,7 @@ export async function GET(
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       let closed = false;
-      let child: ChildProcess | null = null;
+      let child: BridgeStream | null = null;
       let mockTimer: NodeJS.Timeout | null = null;
 
       const send = (event: string, data: unknown) => {
@@ -54,7 +54,7 @@ export async function GET(
         if (closed) return;
         closed = true;
         if (child) {
-          try { child.kill("SIGTERM"); } catch { /* ignore */ }
+          try { child.kill(); } catch { /* ignore */ }
           child = null;
         }
         if (mockTimer) {
@@ -93,44 +93,27 @@ export async function GET(
 
         const args = ["journalctl", "-f", "-u", safeName, "--no-pager", "-o", "cat", "-n", String(initialLines)];
 
-        try {
-          child = spawn(args[0], args.slice(1), { stdio: ["ignore", "pipe", "pipe"] });
-        } catch (e: any) {
-          send("error", { error: `Failed to spawn journalctl: ${e?.message}` });
-          close();
-          return;
-        }
-
         send("status", { status: "following", mock: false });
-
         let buffer = "";
-        child.stdout?.on("data", (chunk: Buffer) => {
-          if (closed) return;
-          buffer += chunk.toString("utf8");
-          const lines = buffer.split("\n");
-          buffer = lines.pop() || "";
-          for (const line of lines) {
-            if (line.trim()) {
-              send("log", { line, ts: Date.now() });
+        const { bridge } = auth.session;
+        child = bridge.stream(args, {
+          onData(chunk) {
+            buffer += chunk.toString("utf8");
+            const lines = buffer.split("\n");
+            buffer = lines.pop() || "";
+            for (const line of lines) {
+              if (line.trim()) send("log", { line, ts: Date.now() });
             }
-          }
-        });
-
-        child.stderr?.on("data", (chunk: Buffer) => {
-          console.warn(`[sse service-logs ${safeName}] journalctl stderr:`, chunk.toString("utf8"));
-        });
-
-        child.on("exit", (code, signal) => {
-          if (!closed) {
-            send("status", { status: "exited", code, signal });
+          },
+          onStderr(chunk) {
+            console.warn("[sse logs] journalctl stderr:", chunk.toString("utf8"));
+          },
+          onExit(code) {
+            send("status", { status: "exited", code });
             close();
-          }
-        });
-
-        child.on("error", (err) => {
-          send("error", { error: `journalctl error: ${err.message}` });
-          close();
-        });
+          },
+        }, bridge.admin);
+        if (closed) child.kill(); // the client left while we were starting
       })();
 
       req.signal.addEventListener("abort", () => close());

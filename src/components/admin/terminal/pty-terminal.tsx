@@ -49,18 +49,6 @@ export function PtyTerminal({ onSwitchToSimple }: Props) {
   const [cols, setCols] = useState(80);
   const [rows, setRows] = useState(24);
 
-  // Auth header
-  const getAuthHeader = useCallback(() => {
-    try {
-      const raw = localStorage.getItem("ub-admin:auth");
-      if (raw) {
-        const a = JSON.parse(raw);
-        return "Basic " + btoa(`${a.username}:${a.password}`);
-      }
-    } catch { /* ignore */ }
-    return null;
-  }, []);
-
   // Combined: load xterm + connect to PTY in one effect to avoid StrictMode
   // double-mount race conditions.
   useEffect(() => {
@@ -131,13 +119,6 @@ export function PtyTerminal({ onSwitchToSimple }: Props) {
         setStatus("connecting");
 
         // Connect to PTY
-        const auth = getAuthHeader();
-        if (!auth) {
-          setErrorMsg("Not authenticated");
-          setStatus("error");
-          return;
-        }
-
         const storedSessionId = typeof sessionStorage !== "undefined"
           ? sessionStorage.getItem("ub-admin:pty-session") || ""
           : "";
@@ -146,7 +127,6 @@ export function PtyTerminal({ onSwitchToSimple }: Props) {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "Authorization": auth,
           },
           body: JSON.stringify({
             cols: term.cols || 80,
@@ -169,13 +149,10 @@ export function PtyTerminal({ onSwitchToSimple }: Props) {
 
         // Hook up xterm input → POST /api/pty/input
         term.onData((input: string) => {
-          const a = getAuthHeader();
-          if (!a) return;
           fetch("/api/pty/input", {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              "Authorization": a,
             },
             body: JSON.stringify({
               sessionId: sessionIdRef.current,
@@ -187,14 +164,10 @@ export function PtyTerminal({ onSwitchToSimple }: Props) {
         // Start long-poll loop for output
         pollAbort = new AbortController();
         while (!cancelled && sessionIdRef.current) {
-          const a = getAuthHeader();
-          if (!a) break;
-
           try {
             const r = await fetch(
               `/api/pty/output?sessionId=${encodeURIComponent(sessionIdRef.current)}`,
               {
-                headers: { "Authorization": a },
                 signal: pollAbort.signal,
               }
             );
@@ -247,7 +220,7 @@ export function PtyTerminal({ onSwitchToSimple }: Props) {
         termRef.current = null;
       }
     };
-  }, [getAuthHeader]);
+  }, []);
 
   // Resize handling
   useEffect(() => {
@@ -260,13 +233,11 @@ export function PtyTerminal({ onSwitchToSimple }: Props) {
         setCols(c);
         setRows(r);
         // Send resize to server
-        const auth = getAuthHeader();
-        if (auth && sessionIdRef.current) {
+        if (sessionIdRef.current) {
           fetch("/api/pty/resize", {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              "Authorization": auth,
             },
             body: JSON.stringify({
               sessionId: sessionIdRef.current,
@@ -285,22 +256,20 @@ export function PtyTerminal({ onSwitchToSimple }: Props) {
       window.removeEventListener("resize", handleResize);
       ro.disconnect();
     };
-  }, [status, getAuthHeader]);
+  }, [status]);
 
   // Special keys — write escape sequences to PTY
   const sendRaw = useCallback((data: string) => {
-    const auth = getAuthHeader();
-    if (!auth || !sessionIdRef.current) return;
+    if (!sessionIdRef.current) return;
     fetch("/api/pty/input", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Authorization": auth,
       },
       body: JSON.stringify({ sessionId: sessionIdRef.current, data }),
     }).catch(() => { /* ignore */ });
     termRef.current?.focus();
-  }, [getAuthHeader]);
+  }, []);
 
   const sendSpecial = useCallback((key: string) => {
     const seqs: Record<string, string> = {
@@ -332,13 +301,11 @@ export function PtyTerminal({ onSwitchToSimple }: Props) {
 
   const killSession = useCallback(() => {
     if (!confirm("Kill terminal session?")) return;
-    const auth = getAuthHeader();
-    if (!auth || !sessionIdRef.current) return;
+    if (!sessionIdRef.current) return;
     fetch("/api/pty/kill", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Authorization": auth,
       },
       body: JSON.stringify({ sessionId: sessionIdRef.current }),
     }).then(() => {
@@ -347,7 +314,7 @@ export function PtyTerminal({ onSwitchToSimple }: Props) {
       toast.success("Session killed");
       setStatus("exited");
     }).catch(() => { /* ignore */ });
-  }, [getAuthHeader]);
+  }, []);
 
   const reconnect = useCallback(() => {
     sessionStorage.removeItem("ub-admin:pty-session");

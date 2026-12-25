@@ -78,17 +78,9 @@ export function useLogStream({
 
     updateStatus("connecting");
 
-    // EventSource needs auth — but it can't send custom headers.
-    // Pass token via query string since we use Basic auth elsewhere.
-    // For SSE we use a session token approach: include creds in URL.
-    // Also include serverId for multi-server support.
+    // The session cookie goes with the request; only the server has to be named.
     let fullUrl = url;
     try {
-      const auth = JSON.parse(localStorage.getItem("ub-admin:auth") || "{}");
-      if (auth.username && auth.password) {
-        const sep = url.includes("?") ? "&" : "?";
-        fullUrl = `${url}${sep}u=${encodeURIComponent(auth.username)}&p=${encodeURIComponent(auth.password)}`;
-      }
       // Multi-server: add server ID to query string
       const serverId = localStorage.getItem("ub-admin:server-id");
       if (serverId && serverId !== "local") {

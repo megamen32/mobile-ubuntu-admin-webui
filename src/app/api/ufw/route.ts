@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
  *   - rule: "80/tcp", "443", "22", "from 10.0.0.0/8 to any port 22"
  *   - direction: "in" | "out" | "both" (default: in)
  *
- * All actions require root (Next.js process must run as root or with sudo).
+ * All actions run through sudo, so the signed-in user needs sudo rights.
  */
 
 interface UfwRule {
@@ -71,7 +71,7 @@ export async function GET(req: NextRequest) {
   const auth = checkAuth(req);
   if (!auth.ok) return unauthorized();
 
-  const ctx = await getServerContext(req);
+  const ctx = await getServerContext(req, auth.session);
 
   const hasUfw = ctx.mode === "local" ? await hasBin("ufw") : true;
   if (!hasUfw) {
@@ -81,7 +81,7 @@ export async function GET(req: NextRequest) {
     }, { status: 503 });
   }
 
-  const statusR = await ctx.exec("ufw status verbose 2>&1", { timeout: 5_000 });
+  const statusR = await ctx.execRoot("ufw status verbose 2>&1", { timeout: 5_000 });
   if (statusR.exitCode !== 0) {
     return NextResponse.json(
       { error: statusR.stderr || "ufw status failed", exitCode: statusR.exitCode },
@@ -135,7 +135,7 @@ export async function POST(req: NextRequest) {
   const auth = checkAuth(req);
   if (!auth.ok || !auth.username) return unauthorized();
 
-  const ctx = await getServerContext(req);
+  const ctx = await getServerContext(req, auth.session);
 
   let body: any;
   try {
@@ -156,36 +156,35 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "rule required for this action" }, { status: 400 });
   }
 
-  // Sanitize rule — allow only safe chars
-  const rule = body.rule ? String(body.rule).replace(/[;&|`$(){}!#<>]/g, "") : "";
+  // Allow only characters that occur in ufw rules; this runs as root
+  const rule = body.rule ? String(body.rule).replace(/[^\w\s.:/,-]/g, "").replace(/\s+/g, " ") : "";
   const direction = body.direction === "out" ? "out" : body.direction === "both" ? "" : "in";
   const ip = getClientIp(req);
 
-  // Build the command — always use sudo (ufw needs root)
+  // Build the command
   let cmd: string;
   if (action === "enable") {
-    cmd = "echo y | sudo ufw enable 2>&1";
+    cmd = "ufw --force enable 2>&1";
   } else if (action === "disable") {
-    cmd = "sudo ufw disable 2>&1";
+    cmd = "ufw disable 2>&1";
   } else if (action === "reload") {
-    cmd = "sudo ufw reload 2>&1";
+    cmd = "ufw reload 2>&1";
   } else if (action === "reset") {
-    cmd = "echo y | sudo ufw reset 2>&1";
+    cmd = "ufw --force reset 2>&1";
   } else if (action === "default") {
     const policy = String(body.policy || "").replace(/[^a-z]/g, "");
     const direction = String(body.direction || "incoming").replace(/[^a-z]/g, "");
     if (!["deny", "allow", "reject"].includes(policy) || !["incoming", "outgoing", "forward", "routed"].includes(direction)) {
       return NextResponse.json({ error: "Invalid policy or direction" }, { status: 400 });
     }
-    cmd = `sudo ufw default ${policy} ${direction} 2>&1`;
+    cmd = `ufw default ${policy} ${direction} 2>&1`;
   } else {
     // allow / deny / delete / limit / reject
-    const actionArg = action === "delete" ? `delete ${action === "delete" ? "" : ""}` : action;
     const dirArg = direction ? `${direction} ` : "";
-    cmd = `sudo ufw ${action === "delete" ? "delete" : action} ${dirArg}${rule} 2>&1`;
+    cmd = `ufw ${action === "delete" ? "delete" : action} ${dirArg}${rule} 2>&1`;
   }
 
-  const r = await ctx.exec(cmd, { timeout: 15_000 });
+  const r = await ctx.execRoot(cmd, { timeout: 15_000 });
 
   await recordAudit({
     username: auth.username,
@@ -194,7 +193,7 @@ export async function POST(req: NextRequest) {
     ip,
     result: r.exitCode === 0 ? "ok" : "error",
     error: r.exitCode !== 0 ? r.stderr || r.stdout : undefined,
-    meta: { command: cmd.replace(/^sudo /, "") },
+    meta: { command: cmd },
   });
 
   if (r.exitCode !== 0) {

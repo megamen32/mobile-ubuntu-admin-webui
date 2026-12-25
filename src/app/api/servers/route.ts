@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * GET /api/servers
- *   Returns all registered servers + the implicit "local" server.
+ *   Returns the servers this user added + the implicit "local" server.
  *
  * POST /api/servers
  *   { name, host, port?, username, authMethod, password?, keyName?, passphrase?, label? }
@@ -22,11 +22,12 @@ export async function GET(req: NextRequest) {
 
   try {
     const servers = await db.server.findMany({
+      where: { owner: auth.username },
       orderBy: [{ label: "asc" }, { name: "asc" }],
     });
 
     // Available SSH keys in ~/.ssh/ (for the manage UI dropdown)
-    const availableKeys = await listSshKeys();
+    const availableKeys = await listSshKeys(auth.session.bridge);
 
     return NextResponse.json({
       // "local" is always present — the host running this app
@@ -78,6 +79,7 @@ export async function POST(req: NextRequest) {
   try {
     const server = await db.server.create({
       data: {
+        owner: auth.username,
         name: String(name),
         host: String(host),
         port: Number(port) || 22,

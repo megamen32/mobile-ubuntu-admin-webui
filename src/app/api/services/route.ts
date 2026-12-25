@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
   const auth = checkAuth(req);
   if (!auth.ok) return unauthorized();
 
-  const ctx = await getServerContext(req);
+  const ctx = await getServerContext(req, auth.session);
   const type = req.nextUrl.searchParams.get("type") || "all";
 
   // For local mode, check systemd availability. For remote, always try real.

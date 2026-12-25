@@ -22,7 +22,7 @@ export async function GET(
   const auth = checkAuth(req);
   if (!auth.ok) return unauthorized();
 
-  const ctx = await getServerContext(req);
+  const ctx = await getServerContext(req, auth.session);
   const { name } = await params;
   const safeName = name.replace(/[^a-zA-Z0-9_.@-]/g, "");
   if (!safeName) {
@@ -77,7 +77,7 @@ export async function POST(
   const auth = checkAuth(req);
   if (!auth.ok || !auth.username) return unauthorized();
 
-  const ctx = await getServerContext(req);
+  const ctx = await getServerContext(req, auth.session);
   const { name } = await params;
   const safeName = name.replace(/[^a-zA-Z0-9_.@-]/g, "");
   if (!safeName) {
@@ -113,8 +113,7 @@ export async function POST(
     }
   }
 
-  // Use sudo for systemctl control (works for both local and remote)
-  const r = await ctx.exec(`sudo systemctl ${action} ${safeName} 2>&1`, { timeout: 30_000 });
+  const r = await ctx.execRoot(`systemctl ${action} ${safeName} 2>&1`, { timeout: 30_000 });
   if (r.exitCode !== 0) {
     await recordAudit({
       username: auth.username,

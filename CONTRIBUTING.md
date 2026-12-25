@@ -114,10 +114,12 @@ Key directories:
 
 ## Testing
 
-Currently the project doesn't have automated tests (contributions welcome!).
+`npm test` checks sign-in and API access (Node.js 22.15+). To also check the real `su`, PAM and
+sudo, run it with `TEST_LINUX_USER` and `TEST_LINUX_PASSWORD` of a throwaway account.
+
 Manual testing checklist before submitting a PR:
 
-- [ ] Login works with any non-empty credentials (preview mode)
+- [ ] Login works with a Linux account, and a wrong password is refused
 - [ ] Overview page loads system info and services summary
 - [ ] Services list filters work (type, status, search)
 - [ ] Service detail page shows status, action buttons, and logs

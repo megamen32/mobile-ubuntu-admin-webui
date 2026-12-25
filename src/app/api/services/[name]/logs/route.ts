@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
-import { runShell, hasSystemd } from "@/lib/server-exec";
+import { hasSystemd } from "@/lib/server-exec";
+import { shellQuote } from "@/lib/utils";
 import { generateMockLogs } from "@/lib/mock-data";
 
 export const runtime = "nodejs";
@@ -35,10 +36,11 @@ export async function GET(
     });
   }
 
-  const sinceArg = since ? ` --since=${JSON.stringify(since)}` : "";
-  const r = await runShell(
+  const sinceArg = since ? ` ${shellQuote("--since=" + since)}` : "";
+  const { bridge } = auth.session;
+  const r = await bridge.exec(
     `journalctl -u ${safeName}${sinceArg} -n ${lines} --no-pager -o cat 2>&1`,
-    { timeout: 15_000 }
+    { timeout: 15_000, root: bridge.admin }
   );
   if (r.exitCode !== 0) {
     return NextResponse.json(

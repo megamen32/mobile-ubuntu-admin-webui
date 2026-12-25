@@ -60,10 +60,8 @@ export function SessionsList() {
   async function revoke(id: string, label: string) {
     if (!confirm(`Revoke session ${label || id}?`)) return;
     try {
-      const auth = JSON.parse(localStorage.getItem("ub-admin:auth") || "{}");
       await fetch(`/api/sessions/${id}`, {
         method: "DELETE",
-        headers: { Authorization: "Basic " + btoa(`${auth.username}:${auth.password}`) },
       });
       toast.success("Session revoked");
       load(true);
@@ -89,8 +87,7 @@ export function SessionsList() {
       </div>
 
       <p className="text-xs text-muted-foreground">
-        Active device sessions for your account. Revoke any you don't recognize.
-        Note: revoking does NOT invalidate credentials — change your password if you suspect compromise.
+        Devices signed in to your account. Revoking one signs it out right away.
       </p>
 
       <div className="relative">

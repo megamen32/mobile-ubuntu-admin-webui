@@ -43,20 +43,20 @@ export async function POST(req: NextRequest) {
   const cols = Number(body.cols) || 80;
   const rows = Number(body.rows) || 24;
   const sessionId = body.sessionId || makeSessionId();
-  const isNew = !getSession(sessionId);
+  const isNew = !getSession(sessionId, auth.username);
 
   // Check if remote server is selected
-  const sshResult = await getSshConnection(req);
+  const sshResult = await getSshConnection(req, auth.session);
   let server: SshServerConfig | undefined;
   if (sshResult) {
     server = sshResult.server;
   }
 
   // Create or reuse session
-  let session = getSession(sessionId);
+  let session = getSession(sessionId, auth.username);
   if (!session) {
     try {
-      session = await createSession(sessionId, auth.username, cols, rows, server);
+      session = await createSession(sessionId, auth.username, auth.session.bridge, cols, rows, server);
     } catch (e: any) {
       return NextResponse.json(
         { error: e?.message || "Failed to create PTY session" },
@@ -81,7 +81,7 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({
     sessionId,
-    shell: process.env.SHELL || "/bin/bash",
+    shell: session.serverName || auth.username,
     cols,
     rows,
     mode: session.mode,

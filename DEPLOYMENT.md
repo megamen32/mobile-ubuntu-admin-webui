@@ -30,7 +30,7 @@ bun run start
 open http://localhost:3000
 ```
 
-First login accepts any non-empty username/password (sandbox fallback). For real auth, see [Hardening](#hardening) below.
+Sign in with your Linux user name and password on this machine.
 
 ---
 
@@ -45,11 +45,11 @@ After=network.target
 
 [Service]
 Type=simple
-User=root
+User=ubuntu-admin
+Group=ubuntu-admin
 WorkingDirectory=/opt/mobile-ubuntu-admin-webui
 Environment=NODE_ENV=production
 Environment=DATABASE_URL=file:/opt/mobile-ubuntu-admin-webui/data/admin.db
-Environment=SHELL=/bin/bash
 Environment=AUDIT_LOG_ENABLED=true
 ExecStart=/usr/bin/node /opt/mobile-ubuntu-admin-webui/.next/standalone/server.js
 Restart=on-failure
@@ -59,7 +59,14 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-A ready-to-use copy is in `scripts/ubuntu-admin.service` — adjust `User` and `WorkingDirectory` to taste.
+The service runs under an account of its own without any rights: people sign in with their Linux accounts, and their work runs under those. Install the app where every user can read it, such as `/opt`, not in a home directory:
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin ubuntu-admin
+sudo install -d -m 700 -o ubuntu-admin -g ubuntu-admin /opt/mobile-ubuntu-admin-webui/data
+```
+
+A copy of the unit is in `scripts/ubuntu-admin.service` — adjust `WorkingDirectory` to taste. Don't add `NoNewPrivileges=true`: `su` and `sudo` need it off.
 
 ```bash
 sudo cp scripts/ubuntu-admin.service /etc/systemd/system/
@@ -72,7 +79,7 @@ sudo journalctl -u ubuntu-admin -f   # check it's running
 
 ## Reverse proxy (TLS)
 
-The app listens on `:3000`. **Always put it behind a TLS-terminating proxy** — Basic auth over HTTP is trivially sniffable.
+The app listens on `:3000`. **Always put it behind a TLS-terminating proxy** — the password and the session cookie must not travel over plain HTTP.
 
 ### Caddy (auto-HTTPS, easiest)
 
@@ -98,7 +105,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;  # sign-in limits rely on it
         proxy_set_header X-Forwarded-Proto $scheme;
         # Long-polling for PTY output — keep connections alive
         proxy_read_timeout 60s;
@@ -113,38 +120,21 @@ server {
 
 Before exposing to the internet, **do all of these**:
 
-### 1. Remove sandbox auth fallback
+### 1. Give each person their own Linux account
 
-In `src/app/api/auth/login/route.ts`, delete the block marked `// Sandbox fallback` — it currently accepts any non-empty credentials when `su` validation fails.
+The panel has no accounts of its own. Whoever has a password on the server can sign in, with exactly the rights they have there. Lock accounts that should not (`sudo passwd -l name`).
 
-### 2. Add PAM validation
+### 2. Limit password guessing
 
-The default `verifyCredentials()` in `src/lib/server-exec.ts` uses `su -c true <user>` which requires the Next.js process to run as root (or with sudo). For non-root deployments, replace it with `pam-authenticate` via a tiny C binding, or put the app behind OAuth/SSO.
+The panel allows 5 attempts per 15 minutes from one address. PAM adds its own delay, and [`pam_faillock`](https://manpages.ubuntu.com/manpages/noble/man8/pam_faillock.8.html) can lock an account after repeated failures.
 
 ### 3. TLS only
 
 Use Caddy (auto-HTTPS) or Nginx with Let's Encrypt. Never expose port 3000 directly to the internet.
 
-### 4. Run as non-root with targeted sudo
+### 4. Keep the service unprivileged
 
-Don't run Next.js as root. Instead, run as a dedicated user with specific sudo permissions:
-
-```bash
-# /etc/sudoers.d/ubuntu-admin
-ubuntu-admin ALL=(root) NOPASSWD: /usr/bin/systemctl start *
-ubuntu-admin ALL=(root) NOPASSWD: /usr/bin/systemctl stop *
-ubuntu-admin ALL=(root) NOPASSWD: /usr/bin/systemctl restart *
-ubuntu-admin ALL=(root) NOPASSWD: /usr/bin/systemctl reload *
-ubuntu-admin ALL=(root) NOPASSWD: /usr/bin/systemctl enable *
-ubuntu-admin ALL=(root) NOPASSWD: /usr/bin/systemctl disable *
-ubuntu-admin ALL=(root) NOPASSWD: /usr/bin/systemctl status *
-ubuntu-admin ALL=(root) NOPASSWD: /usr/bin/journalctl *
-ubuntu-admin ALL=(root) NOPASSWD: /usr/bin/ufw *
-ubuntu-admin ALL=(root) NOPASSWD: /usr/bin/kill *
-ubuntu-admin ALL=(root) NOPASSWD: /usr/bin/pkill *
-```
-
-Then update `src/lib/server-exec.ts` to prefix systemctl/ufw/kill commands with `sudo`.
+Run it under its own account, as in the unit above. Administrator actions go through each user's sudo rights.
 
 ### 5. Firewall + rate limiting
 
@@ -167,7 +157,7 @@ Disable by setting `AUDIT_LOG_ENABLED=false`.
 
 ### 7. Rotate credentials
 
-Periodically force password changes. The 30-day rolling session expires on inactivity, but credentials in localStorage persist — anyone with browser access can extract them.
+Passwords are the ones of the Linux accounts: change them with `passwd`. That does not end open sessions; revoke those under *Sessions* or restart the panel.
 
 ---
 
@@ -176,7 +166,6 @@ Periodically force password changes. The 30-day rolling session expires on inact
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DATABASE_URL` | `file:./db/custom.db` | SQLite path. Use absolute path in production. |
-| `SHELL` | `/bin/bash` | Shell used by PTY sessions |
 | `AUDIT_LOG_ENABLED` | `true` | Set to `false` to disable audit logging |
 | `RATE_LIMIT_LOGIN_PER_WINDOW` | `5` | Max login attempts per window per IP |
 | `RATE_LIMIT_WINDOW_MS` | `900000` (15 min) | Login rate-limit window size |

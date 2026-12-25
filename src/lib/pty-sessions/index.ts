@@ -1,10 +1,10 @@
-import * as pty from "node-pty";
-import type { IPty } from "node-pty";
-import { Client, ClientChannel } from "ssh2";
+import { randomUUID } from "crypto";
+import type { ClientChannel } from "ssh2";
+import type { Bridge } from "@/lib/bridge";
 import { getConnection, openShell, type SshServerConfig } from "@/lib/ssh-pool";
 
 /**
- * In-process PTY session manager — supports both local (node-pty) and remote (SSH shell).
+ * In-process PTY session manager — supports both local (user's bridge) and remote (SSH shell).
  *
  * Each session has an abstract "transport" with a uniform interface:
  *  - write(data): send keystrokes
@@ -13,7 +13,7 @@ import { getConnection, openShell, type SshServerConfig } from "@/lib/ssh-pool";
  *  - onData(cb): receive output
  *  - onExit(cb): process exited
  *
- * Local transport uses node-pty.spawn().
+ * Local transport is a PTY opened by the user's bridge, so the shell is theirs.
  * Remote transport uses ssh2 shell() channel.
  *
  * Sessions are keyed by sessionId. Buffer + waiters work the same for both.
@@ -64,41 +64,31 @@ function startReaper() {
   }, 60_000).unref();
 }
 
-/** Create a local PTY session using node-pty */
-function createLocalTransport(
-  username: string,
-  cols: number,
-  rows: number
-): PtyTransport {
-  const shell = process.env.SHELL || "/bin/bash";
-  const home = process.env.HOME || `/home/${username}`;
-
-  const env: Record<string, string> = {
-    ...process.env as Record<string, string>,
-    TERM: "xterm-256color",
-    COLORTERM: "truecolor",
-    LANG: "en_US.UTF-8",
-    USER: username,
-    LOGNAME: username,
-    HOME: home,
-  };
-
-  const ptyProc = pty.spawn(shell, ["--login"], {
-    name: "xterm-256color",
-    cols: cols || 80,
-    rows: rows || 24,
-    cwd: home,
-    env,
-  });
-
-  return {
-    write: (data) => ptyProc.write(data),
-    resize: (cols, rows) => {
-      try { ptyProc.resize(cols, rows); } catch { /* ignore */ }
+/** Create a local PTY session in the user's bridge */
+async function createLocalTransport(bridge: Bridge, cols: number, rows: number): Promise<PtyTransport> {
+  let emitData: (data: string) => void = () => {};
+  let emitExit: (code: number | null) => void = () => {};
+  const early: string[] = [];
+  let hasListener = false;
+  const decoder = new TextDecoder();
+  const pty = await bridge.pty(cols, rows, {
+    onData: (chunk) => {
+      const data = decoder.decode(chunk, { stream: true });
+      if (hasListener) emitData(data);
+      else early.push(data);
     },
-    kill: () => { try { ptyProc.kill(); } catch { /* ignore */ } },
-    onData: (cb) => ptyProc.onData(cb),
-    onExit: (cb) => ptyProc.onExit(({ exitCode }) => cb(exitCode)),
+    onExit: (code) => emitExit(code),
+  });
+  return {
+    write: pty.write,
+    resize: pty.resize,
+    kill: pty.kill,
+    onData: (cb) => {
+      emitData = cb;
+      hasListener = true;
+      early.splice(0).forEach(cb);
+    },
+    onExit: (cb) => { emitExit = cb; },
   };
 }
 
@@ -146,12 +136,12 @@ async function createRemoteTransport(
 export async function createSession(
   id: string,
   username: string,
+  bridge: Bridge,
   cols: number,
   rows: number,
   server?: SshServerConfig
 ): Promise<PtySession> {
-  const existing = sessions.get(id);
-  if (existing) return existing;
+  if (sessions.has(id)) throw new Error("Terminal session id is already in use");
 
   let transport: PtyTransport;
   let mode: "local" | "remote" = "local";
@@ -162,7 +152,7 @@ export async function createSession(
     serverName = server.name;
     transport = await createRemoteTransport(server, cols, rows);
   } else {
-    transport = createLocalTransport(username, cols, rows);
+    transport = await createLocalTransport(bridge, cols, rows);
   }
 
   const session: PtySession = {
@@ -207,8 +197,10 @@ export async function createSession(
   return session;
 }
 
-export function getSession(id: string): PtySession | undefined {
-  return sessions.get(id);
+/** Find a terminal, but only for the user who opened it. */
+export function getSession(id: string, username: string): PtySession | undefined {
+  const s = sessions.get(id);
+  return s?.username === username ? s : undefined;
 }
 
 export function writeInput(id: string, data: string): boolean {
@@ -282,5 +274,5 @@ export function pollOutput(id: string): Promise<{ data: string; exit: boolean; r
 }
 
 export function makeSessionId(): string {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  return randomUUID();
 }

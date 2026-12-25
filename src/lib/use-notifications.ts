@@ -62,15 +62,8 @@ export function useFailedServicesNotifications() {
 
     async function poll() {
       try {
-        // Read auth from localStorage
-        const raw = localStorage.getItem("ub-admin:auth");
-        if (!raw) return;
-        const a = JSON.parse(raw);
-        const auth = "Basic " + btoa(`${a.username}:${a.password}`);
-
-        const res = await fetch("/api/notifications/failed-services", {
-          headers: { Authorization: auth },
-        });
+        if (!getAuth()) return;
+        const res = await fetch("/api/notifications/failed-services");
         if (!res.ok) return;
         const data: FailedServicesResponse = await res.json();
         if (cancelled) return;
@@ -140,14 +133,7 @@ export function useFailedServicesNotifications() {
       }
 
       // Get VAPID public key
-      const raw = localStorage.getItem("ub-admin:auth");
-      if (!raw) return;
-      const a = JSON.parse(raw);
-      const auth = "Basic " + btoa(`${a.username}:${a.password}`);
-
-      const vapidRes = await fetch("/api/notifications/vapid", {
-        headers: { Authorization: auth },
-      });
+      const vapidRes = await fetch("/api/notifications/vapid");
       if (!vapidRes.ok) throw new Error("Failed to get VAPID key");
       const { publicKey } = await vapidRes.json();
 
@@ -163,7 +149,6 @@ export function useFailedServicesNotifications() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": auth,
         },
         body: JSON.stringify({
           endpoint: sub.endpoint,
@@ -186,19 +171,11 @@ export function useFailedServicesNotifications() {
       const sub = await swReg.pushManager.getSubscription();
       if (sub) {
         await sub.unsubscribe();
-        const raw = localStorage.getItem("ub-admin:auth");
-        if (raw) {
-          const a = JSON.parse(raw);
-          const auth = "Basic " + btoa(`${a.username}:${a.password}`);
-          await fetch("/api/notifications/subscribe", {
-            method: "DELETE",
-            headers: {
-              "Content-Type": "application/json",
-              "Authorization": auth,
-            },
-            body: JSON.stringify({ endpoint: sub.endpoint }),
-          });
-        }
+        await fetch("/api/notifications/subscribe", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint: sub.endpoint }),
+        });
       }
       setEnabled(false);
       toast.success("Push notifications disabled");
@@ -221,15 +198,6 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return output;
 }
 
-function getDeviceId(): string {
-  const KEY = "ub-admin:device-id";
-  let id = localStorage.getItem(KEY);
-  if (!id) {
-    id = `${navigator.userAgent.slice(0, 20)}-${Date.now().toString(36)}`;
-    localStorage.setItem(KEY, id);
-  }
-  return id;
-}
-
 // Sonner import here to avoid circular dep issues
 import { toast } from "sonner";
+import { getAuth, getDeviceId } from "@/lib/auth";

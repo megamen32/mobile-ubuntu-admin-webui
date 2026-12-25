@@ -4,8 +4,8 @@
 
 | Version | Supported          |
 |---------|--------------------|
-| 0.2.x   | :white_check_mark: |
-| < 0.2   | :x:                |
+| latest `main` | :white_check_mark: |
+| 0.6.0 and older | :x:            |
 
 ## Reporting a Vulnerability
 
@@ -21,42 +21,19 @@ You should receive a response within 48 hours. Please do not disclose the issue 
 
 ## Known Security Considerations
 
-This project has a few intentional security trade-offs that you should be aware of before deployment:
+What to know before you deploy it:
 
-### 🔴 Credentials stored in localStorage
+### Sign-in and rights
 
-By design, the user's username/password are stored in `localStorage` to enable rolling 30-day sessions without server-side session state. This means:
+- Linux accounts are checked by PAM through `su`. If the check can't run, nobody gets in.
+- Commands, terminals and files run in a process of the signed-in user (`bridge/bridge.cjs`). The web server itself needs no privileges.
+- Root is reached only through the user's own sudo rights. The password is used for sudo once at sign-in and is not kept. Like administrative access in Cockpit, those rights stay available until the session ends.
+- The browser gets a random token in an `HttpOnly`, `SameSite=Strict` cookie. Every API route requires it, and requests that change something must come from the panel's own pages.
+- The terminal and file manager can do whatever the user can do over SSH. That is their purpose.
 
-- **Anyone with browser access can extract the credentials** via devtools
-- Browser extensions can read them
-- XSS attacks would be catastrophic
+### 🟡 Passwords of remote servers
 
-**Mitigation**: Only deploy this on devices you trust. For multi-user or shared environments, switch to [NextAuth.js](https://next-auth.js.org/) with httpOnly session cookies.
-
-### 🔴 Sandbox auth fallback
-
-In `src/app/api/auth/login/route.ts`, the auth check falls back to "accept any non-empty credentials" when `su` validation fails. This is for the preview sandbox.
-
-**Before production**: remove the fallback block and rely solely on `verifyCredentials()`. The fallback is clearly marked with a comment.
-
-### 🟡 PTY shell runs as Next.js user
-
-The PTY terminal spawns bash as the Next.js process user. If the process runs as root (necessary for full systemd control), users get root shell access.
-
-**Mitigation**: 
-- Run Next.js as a non-root user with specific sudo permissions for the systemctl commands you want to allow
-- Or deploy behind a reverse proxy with proper auth + audit logging
-- Never expose the app directly to the internet without strong auth
-
-### 🟡 Shell injection in terminal/file APIs
-
-The terminal executes `bash -c "<user input>"` by design — it's a terminal. The file APIs use `path.normalize()` and `path.basename()` to sanitize paths but don't enforce a chroot. Users can access any file the Next.js process can read.
-
-**Mitigation**: Run Next.js as a user with appropriate file permissions. Consider a chroot or container if isolation is needed.
-
-### 🟢 Basic auth over HTTPS
-
-All API calls use `Authorization: Basic` header. This is only secure over HTTPS. Always deploy behind a TLS-terminating reverse proxy (Caddy, nginx, Traefik).
+Passwords saved for remote servers are kept as plain text in the panel's SQLite database, visible only to the user who added them and to whoever can read that file. Prefer SSH keys, which stay in the user's `~/.ssh`.
 
 ### 🟢 No SQL injection surface
 
@@ -64,15 +41,12 @@ The project uses Prisma with parameterized queries (when DB is used). No raw SQL
 
 ## Hardening Checklist for Production
 
-- [ ] Remove sandbox fallback in `src/app/api/auth/login/route.ts`
 - [ ] Deploy behind HTTPS-only reverse proxy with HSTS
-- [ ] Run Next.js as non-root user with specific sudo permissions
-- [ ] Add rate limiting on `/api/auth/login` and PTY endpoints
+- [ ] Run the service under its own unprivileged account
 - [ ] Configure audit logging for all systemctl actions
 - [ ] Set up fail2ban or similar for repeated auth failures
 - [ ] Use a firewall to restrict access to known IPs (if applicable)
 - [ ] Enable CSP headers via `next.config.ts`
-- [ ] Consider switching to NextAuth.js with httpOnly cookies
 - [ ] Set up monitoring/alerting for unusual API patterns
 
 ## Disclosure Timeline

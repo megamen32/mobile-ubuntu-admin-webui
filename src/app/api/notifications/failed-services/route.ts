@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
-import { runShell, hasSystemd } from "@/lib/server-exec";
+import { hasSystemd } from "@/lib/server-exec";
 import { MOCK_UNITS } from "@/lib/mock-data";
 import { db } from "@/lib/db";
 import { getVapidKeys } from "../vapid/route";
@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
   if (!onSystemd) {
     failed = MOCK_UNITS.filter(u => u.activeState === "failed").map(u => u.name);
   } else {
-    const r = await runShell(
+    const r = await auth.session.bridge.exec(
       `systemctl list-units --state=failed --no-legend --plain 2>/dev/null`,
       { timeout: 10_000 }
     );

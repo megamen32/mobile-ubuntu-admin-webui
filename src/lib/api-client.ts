@@ -4,7 +4,7 @@ import { getAuth, touchAuth, clearAuth } from "./auth";
 
 /**
  * API client with:
- *  - Basic auth header (username:password) sent on every request
+ *  - Session cookie, sent by the browser on every request
  *  - Local in-memory + localStorage cache for snappy mobile UX
  *  - Stale-while-revalidate: return cached data instantly, refresh in background
  *  - Touch auth session on each successful call (rolling 30-day expiry)
@@ -53,12 +53,6 @@ export function clearApiCache(prefix?: string) {
   }
 }
 
-function authHeader(): string | null {
-  const a = getAuth();
-  if (!a) return null;
-  return "Basic " + btoa(`${a.username}:${a.password}`);
-}
-
 export interface FetchOptions extends RequestInit {
   /** If true, cache the response and serve stale-while-revalidate */
   cacheKey?: string;
@@ -72,14 +66,12 @@ export async function apiFetch<T>(
   opts: FetchOptions = {}
 ): Promise<T> {
   const { cacheKey, maxAge = 30_000, ...init } = opts;
-  const auth = authHeader();
-  if (!auth) {
+  if (!getAuth()) {
     clearAuth();
     throw new Error("UNAUTHENTICATED");
   }
 
   const headers = new Headers(init.headers);
-  headers.set("Authorization", auth);
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
@@ -103,6 +95,7 @@ export async function apiFetch<T>(
       if (Date.now() - cached.ts > maxAge) {
         fetch(url, { ...init, headers })
           .then(async (r) => {
+            if (r.status === 401) clearAuth(); // the session has ended
             if (!r.ok) throw new Error("HTTP " + r.status);
             const data = (await r.json()) as T;
             writeCache(cacheKey, data);

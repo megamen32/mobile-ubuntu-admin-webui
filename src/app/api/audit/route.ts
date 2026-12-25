@@ -7,7 +7,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * GET /api/audit?limit=100&offset=0&action=service.&username=root
- *   Returns audit log entries (newest first).
+ *   Returns audit log entries (newest first). Users without sudo rights see
+ *   only their own.
  */
 export async function GET(req: NextRequest) {
   const auth = checkAuth(req);
@@ -23,6 +24,7 @@ export async function GET(req: NextRequest) {
     const where: any = {};
     if (actionFilter) where.action = { startsWith: actionFilter };
     if (usernameFilter) where.username = usernameFilter;
+    if (!auth.session.bridge.admin) where.username = auth.username;
 
     const [entries, total] = await Promise.all([
       db.auditLog.findMany({

@@ -2,13 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
 import { db } from "@/lib/db";
 import { getRequestInfo } from "@/lib/audit";
+import { activeDevices } from "@/lib/sessions";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
  * GET /api/sessions
- *   Returns all known device sessions for the current user.
+ *   Returns the devices the current user is signed in on.
  *
  * POST /api/sessions
  *   { deviceId, label? }
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const sessions = await db.deviceSession.findMany({
-      where: { username: auth.username },
+      where: { username: auth.username, deviceId: { in: [...activeDevices(auth.username)] } },
       orderBy: { lastSeen: "desc" },
     });
 
