@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Saved servers and terminals belong to the user who created them
 - The file manager reports missing files and denied access instead of showing sample data
 
+### Fixed
+- Fast typing in the terminal no longer arrives out of order
+
 ### Removed
 - The preview sign-in, the unused `mini-services/pty-service`, and the port-forwarding rule in `Caddyfile`
 

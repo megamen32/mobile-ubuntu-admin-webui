@@ -49,6 +49,29 @@ export function PtyTerminal({ onSwitchToSimple }: Props) {
   const [cols, setCols] = useState(80);
   const [rows, setRows] = useState(24);
 
+  // Send keystrokes one request at a time, so that they arrive in the order typed.
+  // Whatever is typed meanwhile goes with the next request.
+  const inputRef = useRef({ pending: "", sending: false });
+  const sendInput = useCallback(async (data: string) => {
+    const queue = inputRef.current;
+    queue.pending += data;
+    if (queue.sending) return;
+    queue.sending = true;
+    try {
+      while (queue.pending && sessionIdRef.current) {
+        const chunk = queue.pending;
+        queue.pending = "";
+        await fetch("/api/pty/input", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sessionId: sessionIdRef.current, data: chunk }),
+        }).catch(() => { /* ignore */ });
+      }
+    } finally {
+      queue.sending = false;
+    }
+  }, []);
+
   // Combined: load xterm + connect to PTY in one effect to avoid StrictMode
   // double-mount race conditions.
   useEffect(() => {
@@ -149,16 +172,7 @@ export function PtyTerminal({ onSwitchToSimple }: Props) {
 
         // Hook up xterm input → POST /api/pty/input
         term.onData((input: string) => {
-          fetch("/api/pty/input", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              sessionId: sessionIdRef.current,
-              data: input,
-            }),
-          }).catch(() => { /* ignore */ });
+          sendInput(input);
         });
 
         // Start long-poll loop for output
@@ -220,7 +234,7 @@ export function PtyTerminal({ onSwitchToSimple }: Props) {
         termRef.current = null;
       }
     };
-  }, []);
+  }, [sendInput]);
 
   // Resize handling
   useEffect(() => {
@@ -261,15 +275,9 @@ export function PtyTerminal({ onSwitchToSimple }: Props) {
   // Special keys — write escape sequences to PTY
   const sendRaw = useCallback((data: string) => {
     if (!sessionIdRef.current) return;
-    fetch("/api/pty/input", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ sessionId: sessionIdRef.current, data }),
-    }).catch(() => { /* ignore */ });
+    sendInput(data);
     termRef.current?.focus();
-  }, []);
+  }, [sendInput]);
 
   const sendSpecial = useCallback((key: string) => {
     const seqs: Record<string, string> = {
