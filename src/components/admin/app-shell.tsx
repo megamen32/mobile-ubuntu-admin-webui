@@ -7,6 +7,7 @@ import { OfflineBanner } from "@/lib/use-online-status";
 import { useOfflineQueue } from "@/lib/offline-queue";
 import { CommandPalette } from "@/components/admin/command-palette";
 import { ServerSwitcher } from "@/components/admin/server-switcher";
+import { useServerError } from "@/lib/server-context-client";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import {
@@ -81,6 +82,7 @@ export function AppShell({ children, onLogout }: Props) {
     disable: disablePush,
   } = useFailedServicesNotifications();
   const { actions: queuedActions } = useOfflineQueue();
+  const serverError = useServerError();
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   // Cmd+K / Ctrl+K shortcut
@@ -304,6 +306,11 @@ export function AppShell({ children, onLogout }: Props) {
         "flex-1 overflow-y-auto",
         hideBottomNav ? "pb-2" : "pb-20"
       )}>
+        {serverError && (
+          <div role="alert" className="m-3 rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            {serverError}
+          </div>
+        )}
         {children}
       </main>
 

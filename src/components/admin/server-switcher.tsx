@@ -63,7 +63,7 @@ export function ServerSwitcher() {
 
   const allServers: ServerInfo[] = data ? [data.local, ...data.servers] : [];
 
-  const current = allServers.find(s => s.id === currentServerId) || allServers[0];
+  const current = allServers.find(s => s.id === currentServerId);
 
   function selectServer(id: string) {
     setCurrentServer(id);
@@ -84,7 +84,7 @@ export function ServerSwitcher() {
         >
           <Server className="w-3.5 h-3.5 text-primary shrink-0" />
           <span className="text-xs truncate ml-1">
-            {current?.name || "select"}
+            {current?.name || (data ? "not in your list" : "...")}
           </span>
           <ChevronDown className="w-3 h-3 ml-0.5 opacity-50 shrink-0" />
         </Button>

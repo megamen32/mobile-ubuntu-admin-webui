@@ -23,6 +23,7 @@ export async function GET(
   if (!auth.ok) return unauthorized();
 
   const ctx = await getServerContext(req, auth.session);
+  if (ctx instanceof NextResponse) return ctx;
   const { name } = await params;
   const safeName = name.replace(/[^a-zA-Z0-9_.@-]/g, "");
   if (!safeName) {
@@ -78,6 +79,7 @@ export async function POST(
   if (!auth.ok || !auth.username) return unauthorized();
 
   const ctx = await getServerContext(req, auth.session);
+  if (ctx instanceof NextResponse) return ctx;
   const { name } = await params;
   const safeName = name.replace(/[^a-zA-Z0-9_.@-]/g, "");
   if (!safeName) {

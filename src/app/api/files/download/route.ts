@@ -20,43 +20,12 @@ export async function GET(req: NextRequest) {
 
   try {
     const provider = await getFsProvider(req, auth.session);
+    if (provider instanceof NextResponse) return provider;
 
-    if (provider.isLocal) {
-      const { bridge } = auth.session;
-      const info = await bridge.stat(target);
-      if (!info.isFile) {
-        return NextResponse.json({ error: "Not a file" }, { status: 400 });
-      }
-      const chunks = bridge.read(target);
-      const first = await chunks.next(); // report "permission denied" before streaming
-      const body = new ReadableStream<Uint8Array>({
-        start(controller) {
-          if (first.value) controller.enqueue(first.value);
-          if (first.done) controller.close();
-        },
-        async pull(controller) {
-          const { value, done } = await chunks.next();
-          if (done) controller.close();
-          else controller.enqueue(value);
-        },
-      });
-      return new NextResponse(body, {
-        status: 200,
-        headers: {
-          "Content-Type": "application/octet-stream",
-          "Content-Disposition": `attachment; filename="${basename.replace(/[^a-zA-Z0-9._-]/g, "_")}"`,
-        },
-      });
-    }
-
-    // SFTP mode
-    const { content, size } = await provider.readFile(target);
-    return new NextResponse(content, {
-      status: 200,
+    return new NextResponse(await provider.download(target), {
       headers: {
         "Content-Type": "application/octet-stream",
         "Content-Disposition": `attachment; filename="${basename.replace(/[^a-zA-Z0-9._-]/g, "_")}"`,
-        "Content-Length": String(size),
       },
     });
   } catch (e: any) {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { getCurrentServerId } from "./server-context-client";
 
 /**
  * Offline action queue — when a mutating API call fails due to network,
@@ -20,6 +21,7 @@ export interface QueuedAction {
   url: string;
   method: "POST" | "DELETE" | "PUT";
   body: any;
+  serverId: string;           // the server that was selected
   description: string;        // human-readable ("Start nginx.service")
   queuedAt: number;
 }
@@ -50,11 +52,12 @@ export function getQueuedActions(): QueuedAction[] {
   return read();
 }
 
-export function queueAction(action: Omit<QueuedAction, "id" | "queuedAt">): void {
+export function queueAction(action: Omit<QueuedAction, "id" | "queuedAt" | "serverId">): void {
   const items = read();
   const newItem: QueuedAction = {
     ...action,
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    serverId: getCurrentServerId(),
     queuedAt: Date.now(),
   };
   items.push(newItem);
@@ -91,6 +94,7 @@ export async function processQueue(onProgress?: (action: QueuedAction, success: 
         method: action.method,
         headers: {
           "Content-Type": "application/json",
+          "X-Server-Id": action.serverId,
         },
         body: JSON.stringify(action.body),
       });
@@ -152,7 +156,7 @@ export function useOfflineQueue() {
     };
   }, []);
 
-  const addAction = useCallback((action: Omit<QueuedAction, "id" | "queuedAt">) => {
+  const addAction = useCallback((action: Omit<QueuedAction, "id" | "queuedAt" | "serverId">) => {
     queueAction(action);
   }, []);
 

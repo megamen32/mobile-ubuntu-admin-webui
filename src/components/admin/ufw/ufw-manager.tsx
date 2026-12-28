@@ -1,5 +1,6 @@
 "use client";
 
+import { serverFetch } from "@/lib/server-context-client";
 import { useEffect, useState, useCallback } from "react";
 import { apiFetch, clearApiCache } from "@/lib/api-client";
 import { Card } from "@/components/ui/card";
@@ -77,7 +78,7 @@ export function UfwManager() {
     if (confirmMsg && !confirm(confirmMsg)) return;
     setActing(action);
     try {
-      const res = await fetch("/api/ufw", {
+      const res = await serverFetch("/api/ufw", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

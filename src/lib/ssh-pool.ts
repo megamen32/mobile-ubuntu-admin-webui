@@ -1,4 +1,5 @@
 import { Client, ClientChannel, ConnectConfig } from "ssh2";
+import { shellQuote } from "@/lib/utils";
 
 /**
  * SSH connection pool — maintains persistent SSH connections to remote servers.
@@ -134,58 +135,47 @@ export async function testConnection(server: SshServerConfig): Promise<{ ok: boo
   try {
     const conn = await getConnection(server);
     // Run a simple command to verify
-    await execCommand(conn, "echo ok");
+    const r = await execCommand(conn, "echo ok", { timeout: 10_000 });
+    if (r.exitCode !== 0) return { ok: false, error: r.stderr || "Commands can't run on this server" };
     return { ok: true, latencyMs: Date.now() - start };
   } catch (e: any) {
     return { ok: false, error: e?.message || "Connection failed" };
   }
 }
 
-/** Execute a command and return stdout/stderr/exitCode */
+/**
+ * Execute a command and return stdout/stderr/exitCode. Like ssh(1), a command
+ * that could not run or was cut off by a lost connection exits with 255.
+ */
 export async function execCommand(conn: Client, cmd: string, options: { timeout?: number; cwd?: string } = {}): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   return new Promise((resolve) => {
-    const fullCmd = options.cwd ? `cd ${JSON.stringify(options.cwd)} && ${cmd}` : cmd;
-    let stdout = "";
-    let stderr = "";
-    let exitCode = 0;
-    let settled = false;
+    const fullCmd = options.cwd ? `cd ${shellQuote(options.cwd)} && ${cmd}` : cmd;
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    let channel: ClientChannel | null = null;
 
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        try { stream.close(); } catch { /* ignore */ }
-        resolve({ stdout, stderr: stderr + "\n[timeout]", exitCode: 124 });
-      }
-    }, options.timeout || 30_000);
-
-    const stream = conn.exec(fullCmd, (err, channel) => {
-      if (err) {
-        clearTimeout(timer);
-        if (!settled) {
-          settled = true;
-          resolve({ stdout: "", stderr: err.message, exitCode: 1 });
-        }
-        return;
-      }
-
-      channel.on("data", (data: Buffer) => { stdout += data.toString("utf8"); });
-      channel.stderr.on("data", (data: Buffer) => { stderr += data.toString("utf8"); });
-      channel.on("close", (code: number) => {
-        clearTimeout(timer);
-        if (!settled) {
-          settled = true;
-          exitCode = code ?? 0;
-          resolve({ stdout, stderr, exitCode });
-        }
+    const finish = (exitCode: number, note = "") => {
+      clearTimeout(timer);
+      resolve({
+        stdout: Buffer.concat(stdout).toString("utf8"),
+        stderr: Buffer.concat(stderr).toString("utf8") + note,
+        exitCode,
       });
-      channel.on("error", (err: Error) => {
-        clearTimeout(timer);
-        if (!settled) {
-          settled = true;
-          resolve({ stdout, stderr: stderr + err.message, exitCode: 1 });
-        }
+    };
+    const timer = setTimeout(() => { channel?.close(); finish(124, "\n[timeout]"); }, options.timeout || 30_000);
+
+    try {
+      conn.exec(fullCmd, (err, ch) => {
+        if (err) return finish(255, err.message);
+        channel = ch;
+        ch.on("data", (data: Buffer) => { stdout.push(data); });
+        ch.stderr.on("data", (data: Buffer) => { stderr.push(data); });
+        ch.on("close", (code?: number | null) => (code == null ? finish(255, "Connection lost or command killed") : finish(code)));
+        ch.on("error", (e: Error) => finish(255, e.message));
       });
-    });
+    } catch (e: any) {
+      finish(255, e?.message);
+    }
   });
 }
 
@@ -207,7 +197,7 @@ export async function openShell(conn: Client, options: { cols: number; rows: num
         }
         // If cwd specified, send a cd command
         if (options.cwd) {
-          stream.write(`cd ${JSON.stringify(options.cwd)}\n`);
+          stream.write(`cd ${shellQuote(options.cwd)}\n`);
         }
         resolve(stream);
       }

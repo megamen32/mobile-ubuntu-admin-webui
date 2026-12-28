@@ -1,5 +1,6 @@
 "use client";
 
+import { serverFetch } from "@/lib/server-context-client";
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { apiFetch, clearApiCache } from "@/lib/api-client";
 import { Card } from "@/components/ui/card";
@@ -109,7 +110,7 @@ export function ProcessViewer() {
     if (!confirm(`Send SIG${signal === "kill" ? "KILL" : "TERM"} to PID ${pid}?`)) return;
     setKilling(pid);
     try {
-      const res = await fetch(`/api/processes/${pid}?signal=${signal}`, {
+      const res = await serverFetch(`/api/processes/${pid}?signal=${signal}`, {
         method: "DELETE",
       });
       if (!res.ok) {

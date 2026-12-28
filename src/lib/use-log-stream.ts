@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
+import { getCurrentServerId } from "./server-context-client";
 
 /**
  * useLogStream — SSE-based real-time log streaming hook.
@@ -80,14 +81,10 @@ export function useLogStream({
 
     // The session cookie goes with the request; only the server has to be named.
     let fullUrl = url;
-    try {
-      // Multi-server: add server ID to query string
-      const serverId = localStorage.getItem("ub-admin:server-id");
-      if (serverId && serverId !== "local") {
-        const sep = fullUrl.includes("?") ? "&" : "?";
-        fullUrl = `${fullUrl}${sep}server=${encodeURIComponent(serverId)}`;
-      }
-    } catch { /* ignore */ }
+    const serverId = getCurrentServerId();
+    if (serverId !== "local") {
+      fullUrl += `${url.includes("?") ? "&" : "?"}server=${encodeURIComponent(serverId)}`;
+    }
 
     const es = new EventSource(fullUrl);
     eventSourceRef.current = es;

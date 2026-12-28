@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
 import { createSession, makeSessionId, getSession } from "@/lib/pty-sessions";
-import { getSshConnection } from "@/lib/server-context";
+import { getServerContext } from "@/lib/server-context";
 import { rateLimiter, rateLimitedResponse, getClientIp } from "@/lib/rate-limiter";
 import { recordAudit } from "@/lib/audit";
-import type { SshServerConfig } from "@/lib/ssh-pool";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,8 +20,8 @@ const ptyLimiter = rateLimiter({
  *   { cols, rows, sessionId? }
  * Returns { sessionId, shell, mode, serverName }
  *
- * Creates a new PTY session (or reuses existing if sessionId provided).
- * Supports multi-server: if X-Server-Id header is set, opens SSH shell.
+ * Creates a new PTY session, or reuses sessionId if it is on the selected server.
+ * If X-Server-Id is set, opens an SSH shell there.
  */
 export async function POST(req: NextRequest) {
   const auth = checkAuth(req);
@@ -42,21 +41,17 @@ export async function POST(req: NextRequest) {
   }
   const cols = Number(body.cols) || 80;
   const rows = Number(body.rows) || 24;
-  const sessionId = body.sessionId || makeSessionId();
-  const isNew = !getSession(sessionId, auth.username);
 
-  // Check if remote server is selected
-  const sshResult = await getSshConnection(req, auth.session);
-  let server: SshServerConfig | undefined;
-  if (sshResult) {
-    server = sshResult.server;
-  }
+  const ctx = await getServerContext(req, auth.session);
+  if (ctx instanceof NextResponse) return ctx;
 
-  // Create or reuse session
-  let session = getSession(sessionId, auth.username);
+  // Reuse the terminal only if it is on the server that is selected now
+  let session = body.sessionId ? getSession(String(body.sessionId), auth.username) : undefined;
+  if (session?.serverId !== ctx.serverId) session = undefined;
+  const isNew = !session;
   if (!session) {
     try {
-      session = await createSession(sessionId, auth.username, auth.session.bridge, cols, rows, server);
+      session = await createSession(makeSessionId(), auth.username, auth.session.bridge, cols, rows, ctx.server);
     } catch (e: any) {
       return NextResponse.json(
         { error: e?.message || "Failed to create PTY session" },
@@ -64,6 +59,7 @@ export async function POST(req: NextRequest) {
       );
     }
   }
+  const sessionId = session.id;
 
   if (isNew) {
     await recordAudit({

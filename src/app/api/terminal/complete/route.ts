@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
+import { getServerContext } from "@/lib/server-context";
 import { shellQuote } from "@/lib/utils";
 import { mockBashComplete } from "@/lib/mock-data";
 
@@ -15,6 +16,8 @@ export async function POST(req: NextRequest) {
   const auth = checkAuth(req);
   if (!auth.ok) return unauthorized();
 
+  const ctx = await getServerContext(req, auth.session);
+  if (ctx instanceof NextResponse) return ctx;
   let line = "";
   let cwd = "";
   try {
@@ -32,14 +35,14 @@ export async function POST(req: NextRequest) {
 
     if (parts.length === 1) {
       // command completion
-      const r = await auth.session.bridge.exec(
+      const r = await ctx.exec(
         `bash -c 'compgen -A command -- "$1"' _ ${shellQuote(line)} 2>/dev/null`,
         { timeout: 3000 }
       );
       completions = r.stdout.split("\n").filter(Boolean);
     } else {
       // file completion
-      const r = await auth.session.bridge.exec(
+      const r = await ctx.exec(
         `bash -c 'compgen -A file -- "$1"' _ ${shellQuote(last)} 2>/dev/null`,
         { timeout: 3000, cwd: cwd || undefined }
       );

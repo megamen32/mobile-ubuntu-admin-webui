@@ -51,6 +51,7 @@ export async function DELETE(
 
   const ip = getClientIp(req);
   const ctx = await getServerContext(req, auth.session);
+  if (ctx instanceof NextResponse) return ctx;
   const r = await ctx.execAdmin(`kill -${sigName} ${pid} 2>&1`, { timeout: 5000 });
 
   if (r.exitCode !== 0) {

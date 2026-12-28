@@ -14,6 +14,10 @@ export const dynamic = "force-dynamic";
  *   { action: "mkdir"|"delete"|"rename", path, newPath? }
  */
 
+// Local errors carry an errno name, SFTP errors a status number.
+const isMissing = (e: any) => e?.code === "ENOENT" || e?.code === 2;
+const isDenied = (e: any) => ["EACCES", "EPERM", 3].includes(e?.code);
+
 export async function GET(req: NextRequest) {
   const auth = checkAuth(req);
   if (!auth.ok) return unauthorized();
@@ -26,21 +30,21 @@ export async function GET(req: NextRequest) {
 
   try {
     const provider = await getFsProvider(req, auth.session);
+    if (provider instanceof NextResponse) return provider;
 
     try {
       const entries = await provider.listDir(target);
       return NextResponse.json({ path: target, entries, mock: false, ts: Date.now() });
     } catch (listErr: any) {
-      if (["ENOENT", "EACCES", "EPERM"].includes(listErr?.code)) throw listErr;
+      if (isMissing(listErr) || isDenied(listErr)) throw listErr;
       // Not a directory — maybe it's a file
       const { content, size, mtime } = await provider.readFile(target);
       return NextResponse.json({ path: target, content, size, mtime, isFile: true, mock: false, ts: Date.now() });
     }
   } catch (e: any) {
-    if (e?.code === "EACCES" || e?.code === "EPERM") {
-      return NextResponse.json({ error: `Permission denied: ${target}` }, { status: 403 });
-    }
-    return NextResponse.json({ error: `Path not found: ${target}` }, { status: 404 });
+    if (isDenied(e)) return NextResponse.json({ error: `Permission denied: ${target}` }, { status: 403 });
+    if (isMissing(e)) return NextResponse.json({ error: `Path not found: ${target}` }, { status: 404 });
+    return NextResponse.json({ error: e?.message || "Can't read the path" }, { status: 500 });
   }
 }
 
@@ -55,6 +59,7 @@ export async function POST(req: NextRequest) {
     const newPath = body.newPath ? String(body.newPath) : undefined;
 
     const provider = await getFsProvider(req, auth.session);
+    if (provider instanceof NextResponse) return provider;
 
     if (action === "mkdir") {
       await provider.mkdir(target);

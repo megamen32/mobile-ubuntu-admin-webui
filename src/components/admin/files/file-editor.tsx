@@ -1,5 +1,6 @@
 "use client";
 
+import { serverFetch } from "@/lib/server-context-client";
 import { useEffect, useState, useRef, useCallback } from "react";
 import dynamic from "next/dynamic";
 import { apiFetch, apiPost, clearApiCache } from "@/lib/api-client";
@@ -122,7 +123,7 @@ export function FileEditor({ filePath }: Props) {
   }
 
   async function handleDownload() {
-    const res = await fetch(`/api/files/download?path=${encodeURIComponent(filePath)}`);
+    const res = await serverFetch(`/api/files/download?path=${encodeURIComponent(filePath)}`);
     if (!res.ok) {
       toast.error("Download failed");
       return;

@@ -72,6 +72,7 @@ export async function GET(req: NextRequest) {
   if (!auth.ok) return unauthorized();
 
   const ctx = await getServerContext(req, auth.session);
+  if (ctx instanceof NextResponse) return ctx;
 
   const hasUfw = ctx.mode === "local" ? await hasBin("ufw") : true;
   if (!hasUfw) {
@@ -136,6 +137,7 @@ export async function POST(req: NextRequest) {
   if (!auth.ok || !auth.username) return unauthorized();
 
   const ctx = await getServerContext(req, auth.session);
+  if (ctx instanceof NextResponse) return ctx;
 
   let body: any;
   try {

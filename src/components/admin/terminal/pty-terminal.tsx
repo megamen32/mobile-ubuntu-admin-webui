@@ -1,5 +1,6 @@
 "use client";
 
+import { serverFetch } from "@/lib/server-context-client";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -146,7 +147,7 @@ export function PtyTerminal({ onSwitchToSimple }: Props) {
           ? sessionStorage.getItem("ub-admin:pty-session") || ""
           : "";
 
-        const res = await fetch("/api/pty/connect", {
+        const res = await serverFetch("/api/pty/connect", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",

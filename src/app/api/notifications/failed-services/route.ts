@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
 import { hasSystemd } from "@/lib/server-exec";
+import { getServerContext } from "@/lib/server-context";
 import { MOCK_UNITS } from "@/lib/mock-data";
 import { db } from "@/lib/db";
 import { getVapidKeys } from "../vapid/route";
@@ -19,7 +20,7 @@ export const maxDuration = 30;
  * (compared to last poll), we trigger a Web Push to all subscribed devices
  * for the current user.
  *
- * State is kept per-user in-memory: Map<username, Set<failedUnitName>>.
+ * State is kept in memory per user and server.
  */
 
 const lastFailed = new Map<string, Set<string>>();
@@ -31,11 +32,13 @@ export async function GET(req: NextRequest) {
   // Get current failed units
   let failed: string[] = [];
 
-  const onSystemd = await hasSystemd();
-  if (!onSystemd) {
+  const ctx = await getServerContext(req, auth.session);
+  if (ctx instanceof NextResponse) return ctx;
+  const stateKey = `${auth.username}/${ctx.serverId}`;
+  if (ctx.mode === "local" && !(await hasSystemd())) {
     failed = MOCK_UNITS.filter(u => u.activeState === "failed").map(u => u.name);
   } else {
-    const r = await auth.session.bridge.exec(
+    const r = await ctx.exec(
       `systemctl list-units --state=failed --no-legend --plain 2>/dev/null`,
       { timeout: 10_000 }
     );
@@ -49,12 +52,12 @@ export async function GET(req: NextRequest) {
   }
 
   // Diff against last poll — find newly-failed
-  const prev = lastFailed.get(auth.username) || new Set<string>();
+  const prev = lastFailed.get(stateKey) || new Set<string>();
   const newlyFailed = failed.filter(name => !prev.has(name));
   const recovered = Array.from(prev).filter(name => !failed.includes(name));
 
   // Update state
-  lastFailed.set(auth.username, new Set(failed));
+  lastFailed.set(stateKey, new Set(failed));
 
   // Send push notifications for newly-failed services
   if (newlyFailed.length > 0) {
@@ -65,7 +68,7 @@ export async function GET(req: NextRequest) {
       });
 
       const payload = JSON.stringify({
-        title: `🔴 ${newlyFailed.length} service(s) failed`,
+        title: `🔴 ${newlyFailed.length} service(s) failed${ctx.mode === "remote" ? ` on ${ctx.serverName}` : ""}`,
         body: newlyFailed.slice(0, 3).join(", ") + (newlyFailed.length > 3 ? ` (+${newlyFailed.length - 3} more)` : ""),
         tag: "failed-services",
         renotify: true,

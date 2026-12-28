@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
-import { hasSystemd } from "@/lib/server-exec";
+import { journalIsMock, sinceArg } from "@/lib/journal";
+import { getServerContext } from "@/lib/server-context";
 import { shellQuote } from "@/lib/utils";
 import { generateMockLogs } from "@/lib/mock-data";
 
@@ -19,6 +20,8 @@ export async function GET(
   const auth = checkAuth(req);
   if (!auth.ok) return unauthorized();
 
+  const ctx = await getServerContext(req, auth.session);
+  if (ctx instanceof NextResponse) return ctx;
   const { name } = await params;
   const safeName = name.replace(/[^a-zA-Z0-9_.@-]/g, "");
   if (!safeName) return NextResponse.json({ error: "Invalid unit name" }, { status: 400 });
@@ -27,8 +30,7 @@ export async function GET(
   const lines = Math.min(2000, Math.max(50, Number(sp.get("lines") || 200)));
   const since = sp.get("since"); // e.g. "1h", "2d", "2025-01-01"
 
-  const onSystemd = await hasSystemd();
-  if (!onSystemd) {
+  if (await journalIsMock(ctx)) {
     return NextResponse.json({
       logs: generateMockLogs(lines, safeName),
       mock: true,
@@ -36,11 +38,9 @@ export async function GET(
     });
   }
 
-  const sinceArg = since ? ` ${shellQuote("--since=" + since)}` : "";
-  const { bridge } = auth.session;
-  const r = await bridge.exec(
-    `journalctl -u ${safeName}${sinceArg} -n ${lines} --no-pager -o cat 2>&1`,
-    { timeout: 15_000, root: bridge.admin }
+  const r = await ctx.execAdmin(
+    `journalctl -u ${safeName} ${since ? shellQuote(sinceArg(since)) : ""} -n ${lines} --no-pager -o cat 2>&1`,
+    { timeout: 15_000 }
   );
   if (r.exitCode !== 0) {
     return NextResponse.json(

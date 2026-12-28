@@ -1,7 +1,9 @@
 import { Client } from "ssh2";
-import { getConnection, type SshServerConfig } from "@/lib/ssh-pool";
-import { getSshConnection } from "@/lib/server-context";
-import { NextRequest } from "next/server";
+import { Readable } from "stream";
+import { execCommand } from "@/lib/ssh-pool";
+import { getServerContext } from "@/lib/server-context";
+import { shellQuote } from "@/lib/utils";
+import { NextRequest, NextResponse } from "next/server";
 import type { Session } from "@/lib/sessions";
 import type { Bridge } from "@/lib/bridge";
 
@@ -27,6 +29,8 @@ export interface FsProvider {
   listDir(path: string): Promise<DirEntry[]>;
   /** Read file content as string */
   readFile(path: string): Promise<{ content: string; size: number; mtime: number }>;
+  /** Stream a regular file byte for byte; fails before the first byte if it can't be read */
+  download(path: string): Promise<ReadableStream<Uint8Array>>;
   /** Write file content */
   writeFile(path: string, content: string | Buffer): Promise<void>;
   /** Create directory */
@@ -37,13 +41,11 @@ export interface FsProvider {
   rename(oldPath: string, newPath: string): Promise<void>;
 }
 
-/** Get the appropriate FS provider based on request (local or SFTP) */
-export async function getFsProvider(req: NextRequest, session: Session): Promise<FsProvider> {
-  const sshResult = await getSshConnection(req, session);
-  if (!sshResult) {
-    return new LocalFsProvider(session.bridge);
-  }
-  return new SftpProvider(sshResult.conn);
+/** Files of the selected server, or the error response to return if it can't be reached. */
+export async function getFsProvider(req: NextRequest, session: Session): Promise<FsProvider | NextResponse> {
+  const ctx = await getServerContext(req, session);
+  if (ctx instanceof NextResponse) return ctx;
+  return ctx.conn ? new SftpProvider(ctx.conn) : new LocalFsProvider(session.bridge);
 }
 
 /** Local filesystem, reached through the user's bridge */
@@ -64,6 +66,11 @@ class LocalFsProvider implements FsProvider {
     const s = await this.bridge.stat(filePath);
     const content = (await this.bridge.readFile(filePath)).toString("utf8");
     return { content, size: s.size, mtime: s.mtime };
+  }
+
+  async download(filePath: string): Promise<ReadableStream<Uint8Array>> {
+    if (!(await this.bridge.stat(filePath)).isFile) throw new Error("Not a file");
+    return streamOf(this.bridge.read(filePath));
   }
 
   writeFile(filePath: string, content: string | Buffer) { return this.bridge.writeFile(filePath, content); }
@@ -136,6 +143,15 @@ class SftpProvider implements FsProvider {
     });
   }
 
+  async download(filePath: string): Promise<ReadableStream<Uint8Array>> {
+    const sftp = await this.getSftp();
+    const stats = await new Promise<any>((resolve, reject) => {
+      sftp.stat(filePath, (err: any, s: any) => (err ? reject(err) : resolve(s)));
+    });
+    if (!stats.isFile()) throw new Error("Not a file");
+    return streamOf((sftp.createReadStream(filePath) as Readable)[Symbol.asyncIterator]());
+  }
+
   async writeFile(filePath: string, content: string | Buffer): Promise<void> {
     const sftp = await this.getSftp();
     return new Promise((resolve, reject) => {
@@ -146,54 +162,12 @@ class SftpProvider implements FsProvider {
     });
   }
 
-  async mkdir(dirPath: string): Promise<void> {
-    const sftp = await this.getSftp();
-    return new Promise((resolve, reject) => {
-      // mkdir with recursive not supported in ssh2 — create one level at a time
-      sftp.mkdir(dirPath, (err: any) => {
-        if (err) {
-          // Try recursive by splitting
-          const parts = dirPath.split("/").filter(Boolean);
-          let current = dirPath.startsWith("/") ? "/" : "";
-          let i = 0;
-          const tryNext = () => {
-            if (i >= parts.length) { resolve(); return; }
-            current = current === "/" ? "/" + parts[i] : current + "/" + parts[i];
-            sftp.mkdir(current, (e: any) => {
-              // ignore "already exists" errors
-              i++;
-              tryNext();
-            });
-          };
-          tryNext();
-        } else {
-          resolve();
-        }
-      });
-    });
-  }
+  mkdir(dirPath: string) { return this.run(`mkdir -p -- ${shellQuote(dirPath)}`); }
+  unlink(path: string) { return this.run(`rm -r -- ${shellQuote(path)}`); }
 
-  async unlink(path: string): Promise<void> {
-    const sftp = await this.getSftp();
-    // Try rmdir first (for directories), fall back to unlink
-    return new Promise((resolve, reject) => {
-      sftp.stat(path, (statErr: any, stats: any) => {
-        if (statErr) { reject(statErr); return; }
-        const isDir = (stats.mode & 0o170000) === 0o040000;
-        if (isDir) {
-          // For directories, we need recursive delete — use exec rm -rf
-          this.conn.exec(`rm -rf ${JSON.stringify(path)}`, (execErr: any) => {
-            if (execErr) reject(execErr);
-            else resolve();
-          });
-        } else {
-          sftp.unlink(path, (err: any) => {
-            if (err) reject(err);
-            else resolve();
-          });
-        }
-      });
-    });
+  private async run(cmd: string): Promise<void> {
+    const r = await execCommand(this.conn, `${cmd} </dev/null`);
+    if (r.exitCode !== 0) throw new Error(r.stderr.trim() || "Failed");
   }
 
   async rename(oldPath: string, newPath: string): Promise<void> {
@@ -205,4 +179,18 @@ class SftpProvider implements FsProvider {
       });
     });
   }
+}
+
+/** Turn chunks into a response body, waiting for the first one so that errors come before it. */
+async function streamOf(chunks: AsyncIterator<Uint8Array>): Promise<ReadableStream<Uint8Array>> {
+  let next: IteratorResult<Uint8Array> | null = await chunks.next();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { value, done } = next ?? (await chunks.next());
+      next = null;
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    async cancel() { await chunks.return?.(); },
+  });
 }

@@ -1,14 +1,19 @@
 "use client";
 
-import { useSyncExternalStore, useCallback } from "react";
+import { useSyncExternalStore, useCallback, useMemo } from "react";
 import {
   subscribe,
   getBookmarks,
-  getBookmarksByType,
   isBookmarked,
   toggleBookmark,
+  type Bookmark,
   type BookmarkType,
 } from "@/lib/bookmarks";
+
+export type { BookmarkType };
+
+// A snapshot must be the same object until something changes, or React loops
+const NONE: Bookmark[] = [];
 
 /**
  * React hook for bookmarks. Uses useSyncExternalStore for tear-free reads.
@@ -17,16 +22,15 @@ export function useBookmarks() {
   const bookmarks = useSyncExternalStore(
     subscribe,
     getBookmarks,
-    () => [] // SSR snapshot
+    () => NONE // SSR snapshot
   );
 
   return { bookmarks };
 }
 
 export function useBookmarksByType(type: BookmarkType) {
-  const subscribeFn = useCallback((cb: () => void) => subscribe(cb), []);
-  const getSnapshot = useCallback(() => getBookmarksByType(type), [type]);
-  return useSyncExternalStore(subscribeFn, getSnapshot, () => []);
+  const { bookmarks } = useBookmarks();
+  return useMemo(() => bookmarks.filter((b) => b.type === type), [bookmarks, type]);
 }
 
 export function useIsBookmarked(type: BookmarkType, name: string) {

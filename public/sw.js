@@ -9,7 +9,7 @@
  *  - Offline fallback page when navigation fails and no cache
  */
 
-const SW_VERSION = "v2";
+const SW_VERSION = "v3";
 const APP_SHELL_CACHE = `ub-admin-shell-${SW_VERSION}`;
 const RUNTIME_CACHE = `ub-admin-runtime-${SW_VERSION}`;
 
@@ -67,6 +67,10 @@ self.addEventListener("fetch", (event) => {
     // Skip notifications polling
     if (url.pathname.startsWith("/api/notifications/failed-services")) return;
 
+    // Each server has its own answers under the same address
+    url.searchParams.set("server", request.headers.get("X-Server-Id") || url.searchParams.get("server") || "local");
+    const cacheKey = url.href;
+
     event.respondWith(
       (async () => {
         try {
@@ -74,12 +78,12 @@ self.addEventListener("fetch", (event) => {
           // Cache successful GET responses (for offline read)
           if (networkResp.ok && request.method === "GET") {
             const respClone = networkResp.clone();
-            caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, respClone));
+            caches.open(RUNTIME_CACHE).then((cache) => cache.put(cacheKey, respClone));
           }
           return networkResp;
         } catch {
           // Network failed — try cache
-          const cached = await caches.match(request);
+          const cached = await caches.match(cacheKey);
           if (cached) return cached;
           // Return a 503 with offline marker — app can detect this
           return new Response(

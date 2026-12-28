@@ -26,6 +26,7 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return unauthorized();
 
   const ctx = await getServerContext(req, auth.session);
+  if (ctx instanceof NextResponse) return ctx;
   // For remote, skip hasBin check (assume binaries are present)
   const checkBin = async (bin: string) => ctx.mode === "local" ? hasBin(bin) : true;
 

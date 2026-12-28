@@ -25,6 +25,7 @@ export async function POST(req: NextRequest) {
     }
 
     const provider = await getFsProvider(req, auth.session);
+    if (provider instanceof NextResponse) return provider;
     const ip = getClientIp(req);
 
     await provider.writeFile(target, content);

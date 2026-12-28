@@ -45,19 +45,13 @@ export function getBookmarks(): Bookmark[] {
   return read();
 }
 
-export function getBookmarksByType(type: BookmarkType): Bookmark[] {
-  return read().filter(b => b.type === type);
-}
-
 export function isBookmarked(type: BookmarkType, name: string): boolean {
   return read().some(b => b.type === type && b.name === name);
 }
 
 export function addBookmark(type: BookmarkType, name: string, label?: string): void {
   if (isBookmarked(type, name)) return;
-  const bm = read();
-  bm.push({ type, name, label, addedAt: Date.now() });
-  write(bm);
+  write([...read(), { type, name, label, addedAt: Date.now() }]);
 }
 
 export function removeBookmark(type: BookmarkType, name: string): void {

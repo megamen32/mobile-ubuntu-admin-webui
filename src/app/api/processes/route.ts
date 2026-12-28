@@ -32,6 +32,7 @@ export async function GET(req: NextRequest) {
   if (!auth.ok) return unauthorized();
 
   const ctx = await getServerContext(req, auth.session);
+  if (ctx instanceof NextResponse) return ctx;
   const sp = req.nextUrl.searchParams;
   const sort = sp.get("sort") || "cpu";
   const limit = Math.min(500, Math.max(10, Number(sp.get("limit") || 50)));

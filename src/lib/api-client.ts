@@ -1,6 +1,7 @@
 "use client";
 
 import { getAuth, touchAuth, clearAuth } from "./auth";
+import { getCurrentServerId, serverFetch } from "./server-context-client";
 
 /**
  * API client with:
@@ -11,6 +12,8 @@ import { getAuth, touchAuth, clearAuth } from "./auth";
  */
 
 const CACHE_PREFIX = "ub-admin:cache:";
+// Each server has its own entries, so one never shows the data of another.
+const cachePrefix = () => `${CACHE_PREFIX}${getCurrentServerId()}:`;
 
 interface CacheEntry<T> {
   data: T;
@@ -20,7 +23,7 @@ interface CacheEntry<T> {
 function readCache<T>(key: string): CacheEntry<T> | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = localStorage.getItem(CACHE_PREFIX + key);
+    const raw = localStorage.getItem(cachePrefix() + key);
     if (!raw) return null;
     return JSON.parse(raw) as CacheEntry<T>;
   } catch {
@@ -32,7 +35,7 @@ function writeCache<T>(key: string, data: T) {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(
-      CACHE_PREFIX + key,
+      cachePrefix() + key,
       JSON.stringify({ data, ts: Date.now() } as CacheEntry<T>)
     );
   } catch {
@@ -46,7 +49,7 @@ function writeCache<T>(key: string, data: T) {
 
 export function clearApiCache(prefix?: string) {
   if (typeof window === "undefined") return;
-  const target = prefix ? CACHE_PREFIX + prefix : CACHE_PREFIX;
+  const target = prefix ? cachePrefix() + prefix : CACHE_PREFIX;
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const k = localStorage.key(i);
     if (k && k.startsWith(target)) localStorage.removeItem(k);
@@ -76,24 +79,13 @@ export async function apiFetch<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  // Multi-server: send X-Server-Id header if a remote server is selected
-  // Read from localStorage directly (avoids circular dep with React)
-  if (typeof window !== "undefined") {
-    try {
-      const serverId = localStorage.getItem("ub-admin:server-id");
-      if (serverId && serverId !== "local") {
-        headers.set("X-Server-Id", serverId);
-      }
-    } catch { /* ignore */ }
-  }
-
   // SWR pattern: return cached data immediately if present, refresh in bg
   if (cacheKey) {
     const cached = readCache<T>(cacheKey);
     if (cached) {
       // Fire background refresh if stale
       if (Date.now() - cached.ts > maxAge) {
-        fetch(url, { ...init, headers })
+        serverFetch(url, { ...init, headers })
           .then(async (r) => {
             if (r.status === 401) clearAuth(); // the session has ended
             if (!r.ok) throw new Error("HTTP " + r.status);
@@ -111,7 +103,7 @@ export async function apiFetch<T>(
     }
   }
 
-  const res = await fetch(url, { ...init, headers });
+  const res = await serverFetch(url, { ...init, headers });
   if (res.status === 401) {
     clearAuth();
     throw new Error("UNAUTHENTICATED");

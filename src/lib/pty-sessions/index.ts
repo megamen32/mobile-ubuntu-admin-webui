@@ -31,6 +31,7 @@ export interface PtySession {
   id: string;
   username: string;
   mode: "local" | "remote";
+  serverId: string;
   serverName?: string;
   transport: PtyTransport;
   buffer: string;
@@ -159,6 +160,7 @@ export async function createSession(
     id,
     username,
     mode,
+    serverId: server?.id ?? "local",
     serverName,
     transport,
     buffer: "",

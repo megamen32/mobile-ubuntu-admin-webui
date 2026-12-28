@@ -1,5 +1,6 @@
 "use client";
 
+import { serverFetch, useServerError } from "@/lib/server-context-client";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { apiFetch, clearApiCache } from "@/lib/api-client";
 import { useHashRoute } from "@/lib/use-hash-route";
@@ -44,6 +45,7 @@ interface DirEntry {
 
 export function FileManager() {
   const [, navigate] = useHashRoute();
+  const serverError = useServerError();
   const [path, setPath] = useState<string>("/");
   const [pathInput, setPathInput] = useState<string>("/");
   const [entries, setEntries] = useState<DirEntry[]>([]);
@@ -97,7 +99,7 @@ export function FileManager() {
   async function handleDownload(entry: DirEntry) {
     if (entry.isDir) return;
     const url = `/api/files/download?path=${encodeURIComponent(path === "/" ? "/" + entry.name : path + "/" + entry.name)}`;
-    const res = await fetch(url);
+    const res = await serverFetch(url);
     if (!res.ok) {
       toast.error("Download failed");
       return;
@@ -116,7 +118,7 @@ export function FileManager() {
       const form = new FormData();
       form.append("dest", path);
       form.append("file", file);
-      const res = await fetch("/api/files/upload", {
+      const res = await serverFetch("/api/files/upload", {
         method: "POST",
         body: form,
       });
@@ -251,7 +253,7 @@ export function FileManager() {
         </div>
       ) : entries.length === 0 ? (
         <div className="text-center text-sm text-muted-foreground py-12">
-          Empty directory
+          {serverError ? "Files are not available" : "Empty directory"}
         </div>
       ) : (
         <div className="space-y-0.5">

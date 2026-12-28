@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-28
+
+**If you manage remote servers, update.** The panel could show or change its own host while a remote server was selected.
+
+### Fixed — the selected server is never replaced by the host of the panel
+- When a saved server can't be reached or is no longer in the list, every section says so and does nothing; before, files, services, processes, the firewall and terminals silently used the host of the panel
+- Uploads, downloads, stopping a process, firewall changes and the terminal go to the selected server; before, they always went to the host of the panel
+- The overview, the simple terminal, service logs and failure alerts work on the selected server too
+- Switching servers opens a terminal on the new server instead of returning to the old one
+- Cached data is kept per server, also offline, and a tab keeps its server when another tab switches
+
+### Fixed
+- The Services page crashed when it opened
+- The log viewer showed nothing for its default period, because `journalctl` doesn't accept "1h"
+- Testing the connection of a saved server works
+- Binary files download from remote servers intact
+- Deleting and creating remote folders reports errors, and a lost connection counts as a failure
+
 ## [0.7.0] - 2026-12-28
 
 ### Security

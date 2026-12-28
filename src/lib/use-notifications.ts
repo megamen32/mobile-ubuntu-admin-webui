@@ -1,5 +1,6 @@
 "use client";
 
+import { serverFetch } from "@/lib/server-context-client";
 import { useEffect, useState, useCallback } from "react";
 import { useHashRoute } from "@/lib/use-hash-route";
 
@@ -63,7 +64,7 @@ export function useFailedServicesNotifications() {
     async function poll() {
       try {
         if (!getAuth()) return;
-        const res = await fetch("/api/notifications/failed-services");
+        const res = await serverFetch("/api/notifications/failed-services");
         if (!res.ok) return;
         const data: FailedServicesResponse = await res.json();
         if (cancelled) return;

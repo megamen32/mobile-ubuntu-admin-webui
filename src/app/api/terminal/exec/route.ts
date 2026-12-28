@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkAuth, unauthorized } from "@/lib/api-auth";
+import { getServerContext } from "@/lib/server-context";
 import { shellQuote } from "@/lib/utils";
 
 export const runtime = "nodejs";
@@ -10,7 +11,8 @@ export const dynamic = "force-dynamic";
  *   { cmd: string, cwd: string, sessionId: string }
  * Returns { stdout, stderr, exitCode, cwd }
  *
- * Each request spawns a fresh `bash -c "<cmd>"` as the signed-in user.
+ * Each request spawns a fresh `bash -c "<cmd>"` as the signed-in
+ * user, or over SSH on the selected server.
  * Stateless per-command execution — well-suited to mobile (no full PTY).
  * cwd is passed by the client and persisted in localStorage for continuity.
  */
@@ -23,8 +25,9 @@ export async function POST(req: NextRequest) {
   if (!auth.ok) return unauthorized();
 
   try {
-    const { bridge } = auth.session;
-    const { stdout: home } = await bridge.exec("printf %s \"$HOME\"");
+    const ctx = await getServerContext(req, auth.session);
+    if (ctx instanceof NextResponse) return ctx;
+    const { stdout: home } = await ctx.exec("printf %s \"$HOME\"");
     const body = await req.json();
     const cmd = String(body.cmd ?? "");
     const cwd = String(body.cwd || home);
@@ -41,25 +44,14 @@ export async function POST(req: NextRequest) {
       } else {
         newCwd = cwd === "/" ? "/" + target : cwd + "/" + target;
       }
-      try {
-        const stat = await bridge.stat(newCwd);
-        if (!stat.isDir) {
-          return NextResponse.json({
-            stdout: "",
-            stderr: `bash: cd: ${target}: Not a directory\n`,
-            exitCode: 1,
-            cwd,
-          });
-        }
-        return NextResponse.json({ stdout: "", stderr: "", exitCode: 0, cwd: newCwd });
-      } catch {
-        return NextResponse.json({
-          stdout: "",
-          stderr: `bash: cd: ${target}: No such file or directory\n`,
-          exitCode: 1,
-          cwd,
-        });
-      }
+      const r = await ctx.exec(`cd ${shellQuote(newCwd)} 2>&1`);
+      if (r.exitCode === 0) return NextResponse.json({ stdout: "", stderr: "", exitCode: 0, cwd: newCwd });
+      return NextResponse.json({
+        stdout: "",
+        stderr: `bash: cd: ${target}: ${r.exitCode === 255 ? r.stderr : "No such directory or no access"}\n`,
+        exitCode: 1,
+        cwd,
+      });
     }
 
     // Exit/logout
@@ -78,7 +70,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ stdout: "", stderr: "", exitCode: 0, cwd, clear: true });
     }
 
-    const r = await bridge.exec(`bash -c ${shellQuote(cmd)}`, { timeout: MAX_CMD_MS, cwd });
+    const r = await ctx.exec(`bash -c ${shellQuote(cmd)}`, { timeout: MAX_CMD_MS, cwd });
 
     let stdout = r.stdout;
     let stderr = r.stderr;
