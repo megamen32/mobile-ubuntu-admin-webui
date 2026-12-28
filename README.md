@@ -293,7 +293,9 @@
 ```bash
 git clone https://github.com/megamen32/mobile-ubuntu-admin-webui.git
 cd mobile-ubuntu-admin-webui
+export DATABASE_URL=file:$PWD/data/admin.db   # audit log, sessions, saved servers
 bun install
+bunx prisma db push                           # creates or updates that database
 ```
 
 ### Develop

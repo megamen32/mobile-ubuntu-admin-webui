@@ -4,7 +4,7 @@
 
 | Version | Supported          |
 |---------|--------------------|
-| latest `main` | :white_check_mark: |
+| 0.7.0 and newer | :white_check_mark: |
 | 0.6.0 and older | :x:            |
 
 ## Reporting a Vulnerability

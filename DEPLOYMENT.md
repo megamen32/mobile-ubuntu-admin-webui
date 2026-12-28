@@ -17,13 +17,13 @@ cd mobile-ubuntu-admin-webui
 curl -fsSL https://bun.sh/install | bash
 source ~/.bashrc
 
-# 3. Install deps + build
+# 3. Install deps, create the database, build
+export DATABASE_URL=file:$PWD/data/admin.db
 bun install
+bunx prisma db push
 bun run build
 
-# 4. Run with env
-DATABASE_URL=file:./data/admin.db \
-NODE_ENV=production \
+# 4. Run
 bun run start
 
 # 5. Open
@@ -63,7 +63,8 @@ The service runs under an account of its own without any rights: people sign in 
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin ubuntu-admin
-sudo install -d -m 700 -o ubuntu-admin -g ubuntu-admin /opt/mobile-ubuntu-admin-webui/data
+sudo install -d -m 700 /opt/mobile-ubuntu-admin-webui/data
+sudo chown -R ubuntu-admin:ubuntu-admin /opt/mobile-ubuntu-admin-webui/data
 ```
 
 A copy of the unit is in `scripts/ubuntu-admin.service` — adjust `WorkingDirectory` to taste. Don't add `NoNewPrivileges=true`: `su` and `sudo` need it off.

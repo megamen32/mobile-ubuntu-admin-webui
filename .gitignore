@@ -66,5 +66,6 @@ server.log
 /.tool-results/
 
 # Database files (SQLite — local only)
+data/
 db/*.db
 db/*.db-journal

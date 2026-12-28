@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Contains a compiled .node file, which Turbopack can't bundle.
+  serverExternalPackages: ["ssh2"],
   // The bridge runs outside Next.js, so its files have to be named here.
   outputFileTracingIncludes: {
     "/api/auth/login": ["./bridge/**", "./node_modules/node-pty/**"],
